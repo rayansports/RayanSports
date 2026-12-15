@@ -1,53 +1,134 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { collection, query, onSnapshot, orderBy } from 'firebase/firestore';
+import { collection, query, onSnapshot, orderBy, limit } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/app/admin/utils';
-import { 
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar,
-  LineChart, Line
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  BarChart,
+  Bar,
 } from 'recharts';
-import { Activity, MessageSquare, PlusCircle, Package, Layers, ShoppingCart, DollarSign, TrendingUp, Clock } from 'lucide-react';
+import {
+  Activity,
+  MessageSquare,
+  Package,
+  ShoppingCart,
+  DollarSign,
+  TrendingUp,
+  Clock,
+} from 'lucide-react';
 import { format, subDays, isSameDay } from 'date-fns';
 
-export default function DashboardTab({ setActiveTab }: { setActiveTab: (tab: string) => void }) {
-  const [inquiries, setInquiries] = useState<any[]>([]);
-  const [products, setProducts] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [orders, setOrders] = useState<any[]>([]);
+interface InquiryRecord {
+  id: string;
+  name?: string;
+  productName?: string;
+  status?: string;
+  createdAt?: { toDate?: () => Date };
+}
+
+interface OrderRecord {
+  id: string;
+  customerName?: string;
+  totalAmount?: number;
+  status?: string;
+  createdAt?: { toDate?: () => Date };
+}
+
+export default function DashboardTab({
+  setActiveTab,
+}: {
+  setActiveTab: (tab: string) => void;
+}) {
+  const [inquiries, setInquiries] = useState<InquiryRecord[]>([]);
+  const [productsCount, setProductsCount] = useState(0);
+  const [categoriesCount, setCategoriesCount] = useState(0);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const qInq = query(collection(db, 'inquiries'), orderBy('createdAt', 'asc'));
-    const unSubInq = onSnapshot(qInq, (snapshot) => {
-      setInquiries(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    }, (error) => {
-      try { handleFirestoreError(error, OperationType.LIST, 'inquiries'); } catch(e) {}
-    });
+    if (!db) return;
 
-    const qProducts = query(collection(db, 'products'));
-    const unSubProd = onSnapshot(qProducts, (snapshot) => {
-      setProducts(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    }, (error) => {
-      try { handleFirestoreError(error, OperationType.LIST, 'products'); } catch(e) {}
-    });
+    const qInq = query(
+      collection(db, 'inquiries'),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const unSubInq = onSnapshot(
+      qInq,
+      (snapshot) => {
+        setInquiries(
+          snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InquiryRecord, 'id'>) }))
+        );
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'inquiries');
+        } catch {
+          // Logged via handleFirestoreError
+        }
+      }
+    );
 
-    const qCategories = query(collection(db, 'categories'));
-    const unSubCat = onSnapshot(qCategories, (snapshot) => {
-      setCategories(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-    }, (error) => {
-      try { handleFirestoreError(error, OperationType.LIST, 'categories'); } catch(e) {}
-    });
+    const qProducts = query(collection(db, 'products'), limit(200));
+    const unSubProd = onSnapshot(
+      qProducts,
+      (snapshot) => {
+        setProductsCount(snapshot.size);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'products');
+        } catch {
+          // Logged via handleFirestoreError
+        }
+      }
+    );
 
-    const qOrders = query(collection(db, 'orders'), orderBy('createdAt', 'asc'));
-    const unSubOrders = onSnapshot(qOrders, (snapshot) => {
-      setOrders(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
-      setLoading(false);
-    }, (error) => {
-      try { handleFirestoreError(error, OperationType.LIST, 'orders'); } catch(e) {}
-      setLoading(false);
-    });
+    const qCategories = query(collection(db, 'categories'), limit(50));
+    const unSubCat = onSnapshot(
+      qCategories,
+      (snapshot) => {
+        setCategoriesCount(snapshot.size);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'categories');
+        } catch {
+          // Logged via handleFirestoreError
+        }
+      }
+    );
+
+    const qOrders = query(
+      collection(db, 'orders'),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const unSubOrders = onSnapshot(
+      qOrders,
+      (snapshot) => {
+        setOrders(
+          snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<OrderRecord, 'id'>) }))
+        );
+        setLoading(false);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'orders');
+        } catch {
+          // Logged via handleFirestoreError
+        }
+        setLoading(false);
+      }
+    );
 
     return () => {
       unSubInq();
@@ -57,184 +138,188 @@ export default function DashboardTab({ setActiveTab }: { setActiveTab: (tab: str
     };
   }, []);
 
-  const newInquiries = inquiries.filter(i => i.status === 'new').length;
-  const pendingOrders = orders.filter(o => o.status === 'pending').length;
+  const newInquiries = inquiries.filter((i) => i.status === 'new' || !i.status).length;
+  const pendingOrders = orders.filter((o) => o.status === 'pending').length;
   const totalRevenue = orders.reduce((sum, order) => sum + (order.totalAmount || 0), 0);
 
-  // Generate last 7 days array
-  const last7Days = Array.from({ length: 7 }).map((_, i) => {
-    return subDays(new Date(), 6 - i);
-  });
+  const last7Days = Array.from({ length: 7 }).map((_, i) => subDays(new Date(), 6 - i));
 
-  // Process data for the chart - last 7 days
-  const processChartData = () => {
-    return last7Days.map(date => {
-      const dayStr = format(date, 'MMM d');
-      
-      const dayInquiries = inquiries.filter(inq => {
-        if (!inq.createdAt?.toDate) return false;
-        return isSameDay(inq.createdAt.toDate(), date);
-      }).length;
+  const chartData = last7Days.map((date) => {
+    const dayStr = format(date, 'MMM d');
+    const dayInquiries = inquiries.filter((inq) => {
+      if (!inq.createdAt?.toDate) return false;
+      return isSameDay(inq.createdAt.toDate(), date);
+    }).length;
 
-      const dayOrders = orders.filter(ord => {
-        if (!ord.createdAt?.toDate) return false;
-        return isSameDay(ord.createdAt.toDate(), date);
-      });
-
-      const dayRevenue = dayOrders.reduce((sum, ord) => sum + (ord.totalAmount || 0), 0);
-
-      return {
-        date: dayStr,
-        Inquiries: dayInquiries,
-        Orders: dayOrders.length,
-        Revenue: dayRevenue
-      };
+    const dayOrders = orders.filter((ord) => {
+      if (!ord.createdAt?.toDate) return false;
+      return isSameDay(ord.createdAt.toDate(), date);
     });
-  };
 
-  const chartData = processChartData();
+    const dayRevenue = dayOrders.reduce((sum, ord) => sum + (ord.totalAmount || 0), 0);
+
+    return {
+      date: dayStr,
+      Inquiries: dayInquiries,
+      Orders: dayOrders.length,
+      Revenue: dayRevenue,
+    };
+  });
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-blue"></div>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+        {[1, 2, 3, 4].map((item) => (
+          <div
+            key={item}
+            className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse p-5"
+          />
+        ))}
       </div>
     );
   }
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
-        <div 
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+        <button
+          type="button"
           onClick={() => setActiveTab('orders')}
-          className="cursor-pointer bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-center relative overflow-hidden group hover:border-brand-blue/30 transition-colors">
-          <div className="absolute -right-6 -top-6 text-slate-50 group-hover:text-blue-50 transition-colors">
-            <DollarSign className="w-32 h-32" />
+          className="text-left bg-white p-5 rounded-xl border border-slate-200 hover:border-brand-blue/40 transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 mb-3">
+            <span>Total Revenue</span>
+            <DollarSign className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="relative z-10">
-            <h3 className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-              Total Revenue
-            </h3>
-            <div className="text-4xl font-black text-slate-800">${totalRevenue.toFixed(2)}</div>
+          <div className="font-mono tabular-nums text-3xl font-bold text-slate-900">
+            ${totalRevenue.toFixed(2)}
           </div>
-        </div>
+        </button>
 
-        <div 
+        <button
+          type="button"
           onClick={() => setActiveTab('orders')}
-          className="cursor-pointer bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-center relative overflow-hidden group hover:border-brand-blue/30 transition-colors">
-          <div className="absolute -right-6 -top-6 text-slate-50 group-hover:text-blue-50 transition-colors">
-            <ShoppingCart className="w-32 h-32" />
+          className="text-left bg-white p-5 rounded-xl border border-slate-200 hover:border-brand-blue/40 transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 mb-3">
+            <span>Orders</span>
+            <ShoppingCart className="w-4 h-4 text-brand-blue" />
           </div>
-          <div className="relative z-10 flex justify-between items-end">
-            <div>
-              <h3 className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-brand-blue"></span>
-                Total Orders
-              </h3>
-              <div className="text-4xl font-black text-brand-blue">{orders.length}</div>
-            </div>
-            <div className="text-right">
-              <div className="text-xs font-bold text-slate-500 uppercase">Pending</div>
-              <div className="text-xl font-black text-amber-500">{pendingOrders}</div>
-            </div>
+          <div className="flex items-baseline justify-between">
+            <span className="font-mono tabular-nums text-3xl font-bold text-slate-900">
+              {orders.length}
+            </span>
+            <span className="font-mono tabular-nums text-xs text-amber-700 font-medium">
+              {pendingOrders} pending
+            </span>
           </div>
-        </div>
+        </button>
 
-        <div 
+        <button
+          type="button"
           onClick={() => setActiveTab('inquiries')}
-          className="cursor-pointer bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-center relative overflow-hidden group hover:border-brand-blue/30 transition-colors">
-          <div className="absolute -right-6 -top-6 text-slate-50 group-hover:text-amber-50 transition-colors">
-            <MessageSquare className="w-32 h-32" />
+          className="text-left bg-white p-5 rounded-xl border border-slate-200 hover:border-brand-blue/40 transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 mb-3">
+            <span>Quote Inquiries</span>
+            <MessageSquare className="w-4 h-4 text-amber-600" />
           </div>
-          <div className="relative z-10 flex justify-between items-end">
-            <div>
-              <h3 className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-                Inquiries
-              </h3>
-              <div className="text-4xl font-black text-amber-600">{inquiries.length}</div>
-            </div>
-            <div className="text-right">
-              <div className="text-xs font-bold text-slate-500 uppercase">New</div>
-              <div className="text-xl font-black text-amber-500">{newInquiries}</div>
-            </div>
+          <div className="flex items-baseline justify-between">
+            <span className="font-mono tabular-nums text-3xl font-bold text-slate-900">
+              {inquiries.length}
+            </span>
+            <span className="font-mono tabular-nums text-xs text-brand-blue font-medium">
+              {newInquiries} new
+            </span>
           </div>
-        </div>
+        </button>
 
-        <div 
+        <button
+          type="button"
           onClick={() => setActiveTab('products')}
-          className="cursor-pointer bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-center relative overflow-hidden group hover:border-brand-blue/30 transition-colors">
-          <div className="absolute -right-6 -top-6 text-slate-50 group-hover:text-blue-50 transition-colors">
-            <Package className="w-32 h-32" />
+          className="text-left bg-white p-5 rounded-xl border border-slate-200 hover:border-brand-blue/40 transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 mb-3">
+            <span>Catalog in Database</span>
+            <Package className="w-4 h-4 text-slate-600" />
           </div>
-          <div className="relative z-10 flex justify-between items-end">
-            <div>
-               <h3 className="text-xs font-black uppercase tracking-widest text-slate-500 mb-2 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-indigo-400"></span>
-                Products
-              </h3>
-              <div className="text-4xl font-black text-indigo-600">{products.length}</div>
-            </div>
-            <div className="text-right">
-               <div className="text-xs font-bold text-slate-500 uppercase">Cats</div>
-               <div className="text-xl font-black text-indigo-400">{categories.length}</div>
-            </div>
+          <div className="flex items-baseline justify-between">
+            <span className="font-mono tabular-nums text-3xl font-bold text-slate-900">
+              {productsCount}
+            </span>
+            <span className="font-mono tabular-nums text-xs text-slate-500 font-medium">
+              {categoriesCount} categories
+            </span>
           </div>
-        </div>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 overflow-hidden">
-          <h2 className="text-sm font-black uppercase tracking-widest text-slate-900 border-b border-slate-100 pb-4 mb-6 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-emerald-500" />
-              Revenue (Last 7 Days)
-            </div>
-          </h2>
-          
+        <div className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 border-b border-slate-100 pb-3 mb-5">
+            <TrendingUp className="w-4 h-4 text-emerald-600" />
+            <span>Revenue (Last 7 Days)</span>
+          </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="#10B981" stopOpacity={0}/>
+                    <stop offset="5%" stopColor="#16A34A" stopOpacity={0.25} />
+                    <stop offset="95%" stopColor="#16A34A" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748B' }} dy={10} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748B' }} tickFormatter={(val) => `$${val}`} />
-                <Tooltip 
-                  contentStyle={{ borderRadius: '0.75rem', border: '1px solid #E2E8F0', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                  cursor={{ stroke: '#94A3B8', strokeWidth: 1, strokeDasharray: '4 4' }}
+                <XAxis
+                  dataKey="date"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 12, fill: '#64748B' }}
                 />
-                <Area type="monotone" dataKey="Revenue" stroke="#10B981" strokeWidth={3} fillOpacity={1} fill="url(#colorRevenue)" />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 12, fill: '#64748B' }}
+                  tickFormatter={(val) => `$${val}`}
+                />
+                <Tooltip />
+                <Area
+                  type="monotone"
+                  dataKey="Revenue"
+                  stroke="#16A34A"
+                  strokeWidth={2.5}
+                  fillOpacity={1}
+                  fill="url(#colorRevenue)"
+                />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 overflow-hidden">
-          <h2 className="text-sm font-black uppercase tracking-widest text-slate-900 border-b border-slate-100 pb-4 mb-6 flex items-center justify-between">
-             <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 text-brand-blue" />
-              Orders & Inquiries
-            </div>
-          </h2>
-          
+        <div className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 border-b border-slate-100 pb-3 mb-5">
+            <Activity className="w-4 h-4 text-brand-blue" />
+            <span>Orders &amp; Inquiries (Last 7 Days)</span>
+          </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <BarChart data={chartData} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748B' }} dy={10} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748B' }} allowDecimals={false} />
-                <Tooltip 
-                  contentStyle={{ borderRadius: '0.75rem', border: '1px solid #E2E8F0', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                  cursor={{ fill: '#F1F5F9' }}
+                <XAxis
+                  dataKey="date"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 12, fill: '#64748B' }}
                 />
-                <Bar dataKey="Orders" fill="#3B82F6" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Inquiries" fill="#F59E0B" radius={[4, 4, 0, 0]} />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 12, fill: '#64748B' }}
+                  allowDecimals={false}
+                />
+                <Tooltip />
+                <Bar dataKey="Orders" fill="#1f5fa8" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Inquiries" fill="#D97706" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -242,70 +327,83 @@ export default function DashboardTab({ setActiveTab }: { setActiveTab: (tab: str
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 overflow-hidden flex flex-col">
-          <h2 className="text-sm font-black uppercase tracking-widest text-slate-900 border-b border-slate-100 pb-4 mb-4 flex items-center justify-between">
-            <span>Recent Orders</span>
-            <span className="text-[10px] bg-brand-blue/10 text-brand-blue px-2 py-0.5 rounded font-bold">LIVE</span>
-          </h2>
-          
-          <div className="flex-1 overflow-y-auto pr-2 space-y-3">
-            {orders.slice(-5).reverse().map((order, i) => (
-              <div key={order.id || i} className="flex gap-4 items-start pb-3 border-b border-slate-50 last:border-0 hover:bg-slate-50 p-2 rounded-xl transition-colors cursor-default">
-                <div className="w-10 h-10 rounded-full bg-blue-50 border border-blue-100 flex items-center justify-center flex-shrink-0 mt-0.5 shadow-sm">
-                  <ShoppingCart className="w-4 h-4 text-brand-blue" />
-                </div>
-                <div className="flex-1">
-                  <div className="flex justify-between items-start">
-                    <p className="text-sm font-bold text-slate-800 line-clamp-1">{order.customerName}</p>
-                    <span className="font-black text-brand-blue text-sm">${(order.totalAmount || 0).toFixed(2)}</span>
-                  </div>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1 flex justify-between items-center">
-                    <span className="flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {order.createdAt?.toDate ? format(order.createdAt.toDate(), 'MMM d, h:mm a') : 'Recent'}
-                    </span>
-                    <span className={`px-2 py-0.5 rounded ${order.status === 'pending' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>
-                      {order.status}
-                    </span>
-                  </p>
-                </div>
-              </div>
-            ))}
-            {orders.length === 0 && (
-              <div className="text-center py-8 text-sm text-slate-500">
-                No recent orders.
-              </div>
-            )}
+        <div className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+            <h2 className="font-display text-sm font-semibold text-slate-900">Recent Orders</h2>
+            <button
+              type="button"
+              onClick={() => setActiveTab('orders')}
+              className="text-xs font-medium text-brand-blue hover:underline"
+            >
+              View All
+            </button>
           </div>
+
+          {orders.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">No orders recorded yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {orders.slice(0, 5).map((order) => (
+                <div key={order.id} className="py-3 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 truncate">
+                      {order.customerName}
+                    </p>
+                    <p className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                      <Clock className="w-3 h-3" />
+                      <span>
+                        {order.createdAt?.toDate
+                          ? format(order.createdAt.toDate(), 'MMM d, h:mm a')
+                          : 'Recent'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="capitalize">{order.status}</span>
+                    </p>
+                  </div>
+                  <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 shrink-0">
+                    ${(order.totalAmount || 0).toFixed(2)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 overflow-hidden flex flex-col">
-          <h2 className="text-sm font-black uppercase tracking-widest text-slate-900 border-b border-slate-100 pb-4 mb-4 flex items-center justify-between">
-            <span>Recent Inquiries</span>
-          </h2>
-          
-          <div className="flex-1 overflow-y-auto pr-2 space-y-3">
-            {inquiries.slice(-5).reverse().map((inquiry, i) => (
-              <div key={inquiry.id || i} className="flex gap-4 items-start pb-3 border-b border-slate-50 last:border-0 hover:bg-slate-50 p-2 rounded-xl transition-colors cursor-default">
-                <div className="w-10 h-10 rounded-full bg-amber-50 border border-amber-100 flex items-center justify-center flex-shrink-0 mt-0.5 shadow-sm">
-                  <span className="text-xs font-black text-amber-600">{(inquiry.name || 'U')[0].toUpperCase()}</span>
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm font-bold text-slate-800 line-clamp-1">{inquiry.name}</p>
-                  <p className="text-xs font-medium text-amber-600 mt-0.5 truncate">{inquiry.productName}</p>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1 flex items-center gap-1">
-                    <Clock className="w-3 h-3" />
-                    {inquiry.createdAt?.toDate ? format(inquiry.createdAt.toDate(), 'MMM d, h:mm a') : 'Recent'}
-                  </p>
-                </div>
-              </div>
-            ))}
-            {inquiries.length === 0 && (
-              <div className="text-center py-8 text-sm text-slate-500">
-                No recent inquiries.
-              </div>
-            )}
+        <div className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+            <h2 className="font-display text-sm font-semibold text-slate-900">
+              Recent Quote Inquiries
+            </h2>
+            <button
+              type="button"
+              onClick={() => setActiveTab('inquiries')}
+              className="text-xs font-medium text-brand-blue hover:underline"
+            >
+              View All
+            </button>
           </div>
+
+          {inquiries.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">No inquiries yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {inquiries.slice(0, 5).map((inquiry) => (
+                <div key={inquiry.id} className="py-3 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 truncate">{inquiry.name}</p>
+                    <p className="text-xs text-brand-blue truncate mt-0.5">
+                      {inquiry.productName}
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 shrink-0">
+                    {inquiry.createdAt?.toDate
+                      ? format(inquiry.createdAt.toDate(), 'MMM d')
+                      : 'Recent'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

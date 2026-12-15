@@ -1,6 +1,8 @@
 {
   "name": "RayanSports",
-  "description": "B2B platform for RayanSports Manufacturer & Exporters in Sialkot, Pakistan.",
+  "description": "Custom Sportswear Manufacturer & Exporter in Sialkot, Pakistan.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

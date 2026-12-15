@@ -1,0 +1,62 @@
+# RayanSports — Custom Sportswear Manufacturer & Exporters
+
+> Direct OEM & private-label sportswear manufacturing factory in Sialkot, Pakistan serving sports clubs, leagues, universities, fitness brands, and global distributors across the USA, UK, Europe, Australia, and the Middle East.
+
+## Quick Facts & Contact
+- **Company**: RayanSports Manufacturer & Exporters
+- **Location**: Islam Nagar, Bounken, Kashmir Road, Sialkot, Pakistan
+- **Official WhatsApp**: +923034707072 (https://wa.me/923034707072)
+- **Email**: rayansportsofficial@gmail.com
+- **MOQ**: From 15 sets for custom sublimated team uniforms; 30–50 pcs for cut-and-sew apparel, bags, and headwear
+- **Lead Time**: 24-hour digital mockups & quotations; 7–10 days samples; 14–21 days bulk production
+- **Customization**: Full dye sublimation, tackle-twill, chenille, 3D embroidery, silicone heat transfers, screen printing, custom GSM fabrics, and private-label packaging
+
+## Core URLs
+- Home: /
+- Complete Catalog & Search: /products
+- Request Custom B2B Quote: /request-quote
+- About Factory: /about
+- Direct Contact: /contact
+
+## 1. Team Sports Uniforms (/products/team-sports-uniforms)
+- American Football Uniforms (/products/team-sports-uniforms/american-football-uniforms)
+- Basketball Uniforms (/products/team-sports-uniforms/basketball-uniforms)
+- Cricket Kits & Color Clothing (/products/team-sports-uniforms/cricket-kits-color-clothing)
+- Soccer / Football Kits (/products/team-sports-uniforms/soccer-football-kits)
+- Baseball & Softball Uniforms (/products/team-sports-uniforms/baseball-softball-uniforms)
+- Ice Hockey Jerseys (/products/team-sports-uniforms/ice-hockey-jerseys)
+- Rugby Uniforms (/products/team-sports-uniforms/rugby-uniforms)
+- Volleyball Uniforms (/products/team-sports-uniforms/volleyball-uniforms)
+- Lacrosse Uniforms (/products/team-sports-uniforms/lacrosse-uniforms)
+
+## 2. Activewear & Fitness (/products/activewear-fitness)
+- Compression Wear (Tops, Bottoms, Arm Sleeves) (/products/activewear-fitness/compression-wear)
+- Gym & Workout Stringers / Tank Tops (/products/activewear-fitness/gym-workout-stringers-tank-tops)
+- Performance T-Shirts (Moisture-wicking) (/products/activewear-fitness/performance-t-shirts)
+- Fitness Shorts (Lycra & Woven) (/products/activewear-fitness/fitness-shorts)
+- Yoga Pants & Active Leggings (/products/activewear-fitness/yoga-pants-active-leggings)
+- Sports Bras (/products/activewear-fitness/sports-bras)
+
+## 3. Casual & Leisurewear (/products/casual-leisurewear)
+- Tracksuits (Knitted & Woven) (/products/casual-leisurewear/tracksuits)
+- Hoodies & Sweatshirts (/products/casual-leisurewear/hoodies-sweatshirts)
+- Polo Shirts (/products/casual-leisurewear/polo-shirts)
+- Casual T-Shirts (/products/casual-leisurewear/casual-t-shirts)
+- Varsity & Bomber Jackets (/products/casual-leisurewear/varsity-bomber-jackets)
+- Windbreakers & Rain Jackets (/products/casual-leisurewear/windbreakers-rain-jackets)
+- Puffer Jackets & Winter Coats (/products/casual-leisurewear/puffer-jackets-winter-coats)
+
+## 4. Bags & Luggage (/products/bags-luggage)
+- Sports Duffel Bags (/products/bags-luggage/sports-duffel-bags)
+- Travel Bags (/products/bags-luggage/travel-bags)
+- Athletic Backpacks (/products/bags-luggage/athletic-backpacks)
+- Drawstring Gym Bags (/products/bags-luggage/drawstring-gym-bags)
+- Heavy-Duty Equipment Kit Bags (/products/bags-luggage/heavy-duty-equipment-kit-bags)
+
+## 5. Headwear & Accessories (/products/headwear-accessories)
+- Caps (Snapback, Trucker, Baseball) (/products/headwear-accessories/caps)
+- Hats (Beanies, Bucket Hats) (/products/headwear-accessories/hats)
+- Sports Socks (Crew, Ankle, Grip, Knee-High) (/products/headwear-accessories/sports-socks)
+- Sweatbands & Headbands (/products/headwear-accessories/sweatbands-headbands)
+- Athletic Towels (/products/headwear-accessories/athletic-towels)
+- Captains Armbands (/products/headwear-accessories/captains-armbands)

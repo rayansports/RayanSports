@@ -1,48 +1,54 @@
-import type {NextConfig} from 'next';
+import type { NextConfig } from 'next';
+import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 
-const nextConfig: NextConfig = {
-  reactStrictMode: true,
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
-  typescript: {
-    ignoreBuildErrors: false,
-  },
-  // Allow access to remote image placeholder.
-  images: {
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: 'picsum.photos',
-        port: '',
-        pathname: '/**', // This allows any path under the hostname
-      },
-      {
-        protocol: 'https',
-        hostname: 'images.unsplash.com',
-        port: '',
-        pathname: '/**',
-      },
-      {
-        protocol: 'https',
-        hostname: 'plus.unsplash.com',
-        port: '',
-        pathname: '/**',
-      },
-    ],
-  },
-  output: 'standalone',
-  transpilePackages: ['motion'],
-  webpack: (config, {dev}) => {
-    // HMR is disabled in AI Studio via DISABLE_HMR env var.
-    // Do not modifyâfile watching is disabled to prevent flickering during agent edits.
-    if (dev && process.env.DISABLE_HMR === 'true') {
-      config.watchOptions = {
-        ignored: /.*/,
-      };
-    }
-    return config;
-  },
-};
+export default function createNextConfig(phase: string): NextConfig {
+  const isDev = phase === PHASE_DEVELOPMENT_SERVER;
 
-export default nextConfig;
+  return {
+    // Keep dev and production build artifacts separate so concurrent builds never corrupt .next manifests
+    distDir: isDev ? '.next-dev' : '.next',
+    reactStrictMode: true,
+    eslint: {
+      ignoreDuringBuilds: false,
+    },
+    typescript: {
+      ignoreBuildErrors: false,
+    },
+    experimental: {
+      optimizePackageImports: ['lucide-react', 'recharts', 'date-fns'],
+    },
+    images: {
+      remotePatterns: [
+        {
+          protocol: 'https',
+          hostname: 'firebasestorage.googleapis.com',
+          port: '',
+          pathname: '/**',
+        },
+        {
+          protocol: 'https',
+          hostname: '*.firebasestorage.app',
+          port: '',
+          pathname: '/**',
+        },
+        {
+          protocol: 'https',
+          hostname: 'storage.googleapis.com',
+          port: '',
+          pathname: '/**',
+        },
+      ],
+    },
+    output: 'standalone',
+    transpilePackages: ['motion'],
+    webpack: (config, { dev }) => {
+      // HMR is disabled in AI Studio via DISABLE_HMR env var.
+      if (dev && process.env.DISABLE_HMR === 'true') {
+        config.watchOptions = {
+          ignored: /.*/,
+        };
+      }
+      return config;
+    },
+  };
+}

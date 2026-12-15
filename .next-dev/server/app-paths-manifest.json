@@ -1,0 +1,10 @@
+{
+  "/page": "app/page.js",
+  "/about/page": "app/about/page.js",
+  "/contact/page": "app/contact/page.js",
+  "/admin/page": "app/admin/page.js",
+  "/products/page": "app/products/page.js",
+  "/products/[categorySlug]/page": "app/products/[categorySlug]/page.js",
+  "/products/[categorySlug]/[productSlug]/page": "app/products/[categorySlug]/[productSlug]/page.js",
+  "/request-quote/page": "app/request-quote/page.js"
+}

@@ -1,8 +1,14 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+@source not "../.next-dev";
+@source not "../.next";
+
 @theme {
   --color-brand-blue: #1f5fa8;
+  --font-display: var(--font-display), "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-sans), "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
 }
 
 html {
@@ -10,6 +16,5 @@ html {
 }
 
 body {
-  @apply text-gray-900 bg-white;
+  @apply text-slate-900 bg-white antialiased;
 }
-

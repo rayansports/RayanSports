@@ -1,74 +1,110 @@
-import Image from "next/image";
+import Image from 'next/image';
+import Link from 'next/link';
 import { Metadata } from 'next';
+import { Flag, ShieldCheck, Globe } from 'lucide-react';
+import { HERO_IMAGES } from '@/lib/categories-data';
+
+import { absoluteUrl } from '@/lib/seo';
 
 export const metadata: Metadata = {
-  title: 'About Us',
-  description: 'Learn about RayanSports, our history in Sialkot, Pakistan, and our commitment to high-quality custom sportswear manufacturing and export.',
+  title: 'About RayanSports – Sialkot Factory',
+  description:
+    'Discover RayanSports in Sialkot, Pakistan—an ISO-standard custom sportswear and private-label apparel manufacturer exporting to teams worldwide.',
+  alternates: {
+    canonical: '/about',
+  },
+  openGraph: {
+    title: 'About RayanSports – Sialkot Sportswear Manufacturer',
+    description:
+      'Learn about our OEM and private-label sportswear manufacturing capabilities in Sialkot, Pakistan.',
+    url: absoluteUrl('/about'),
+    images: [HERO_IMAGES.manufacturingFacility],
+  },
 };
 
 export default function About() {
   return (
     <div className="min-h-screen pb-16 bg-white font-sans text-slate-900 border-b border-slate-200">
-      <div className="bg-slate-50 border-b border-slate-200 py-20 mb-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center flex flex-col items-center">
-          <div className="inline-block px-3 py-1 bg-blue-100 text-brand-blue text-[10px] font-bold uppercase tracking-widest mb-4">Sialkot, Pakistan</div>
-          <h1 className="text-4xl lg:text-6xl font-black text-slate-900 uppercase tracking-tighter">About RayanSports</h1>
-          <p className="mt-4 text-sm text-slate-500 max-w-2xl mx-auto leading-relaxed">
-            Your Trusted Custom Sportswear Manufacturing Partner.
+      <div className="bg-slate-50 border-b border-slate-200 py-16 mb-14">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <p className="text-xs font-medium text-brand-blue mb-2">
+            Sialkot, Pakistan · Manufacturing Partner
+          </p>
+          <h1 className="font-display text-3xl sm:text-5xl font-bold text-slate-900 tracking-tight text-balance">
+            About RayanSports
+          </h1>
+          <p className="mt-3 text-base text-slate-600 max-w-2xl leading-relaxed">
+            Your dedicated OEM and private label custom sportswear manufacturer delivering globally from Sialkot.
           </p>
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid lg:grid-cols-2 gap-16 items-center mb-24">
-          <div className="relative h-[400px] rounded-none border border-slate-200 bg-slate-100">
-            <Image 
-              src="https://picsum.photos/seed/sialkot/800/600" 
-              alt="Sialkot Manufacturing" 
-              fill 
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
+        <div className="grid lg:grid-cols-2 gap-12 items-stretch">
+          <div className="relative h-80 lg:h-auto min-h-[340px] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+            <Image
+              src={HERO_IMAGES.manufacturingFacility}
+              alt="RayanSports manufacturing facility in Sialkot"
+              fill
               className="object-cover"
               referrerPolicy="no-referrer"
             />
           </div>
-          <div className="border-l-4 border-brand-blue pl-6">
-            <h2 className="text-3xl font-black text-slate-900 mb-6 uppercase tracking-wider">Our Heritage</h2>
-            <p className="text-sm text-slate-500 mb-6 leading-relaxed font-medium">
-              Founded in Sialkot, Pakistan—a city renowned globally for its sporting goods manufacturing heritage—RayanSports Manufacturer & Exporters has built a reputation on quality, precision, and reliability.
+          <div className="flex flex-col justify-center">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 mb-4 tracking-tight">
+              Craftsmanship Backed by Modern Production
+            </h2>
+            <p className="text-base text-slate-600 mb-4 leading-relaxed">
+              Founded in Sialkot, Pakistan—the world&apos;s established center for athletic apparel and sporting goods manufacturing—RayanSports Manufacturer &amp; Exporters delivers consistent stitch precision, dye-sublimation clarity, and reliable export logistics.
             </p>
-            <p className="text-sm text-slate-500 leading-relaxed font-medium">
-              We specialize in OEM and private label sportswear, empowering sports brands, clubs, and fitness enterprises around the world by providing top-tier garments manufactured to exact specifications.
+            <p className="text-base text-slate-600 mb-6 leading-relaxed">
+              We partner with sports clubs, collegiate programs, fitness labels, and wholesale distributors across 5 product divisions spanning 33 specialized product lines.
             </p>
+            <div>
+              <Link
+                href="/request-quote"
+                className="inline-flex items-center justify-center px-6 py-3 bg-brand-blue hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors"
+              >
+                Start a Custom Order
+              </Link>
+            </div>
           </div>
         </div>
 
-        <div className="bg-slate-50 p-8 md:p-12 border border-slate-200 mb-8">
-          <div className="grid md:grid-cols-3 gap-12 text-left">
+        <div className="bg-slate-50 p-8 md:p-10 rounded-xl border border-slate-200">
+          <div className="grid md:grid-cols-3 gap-10">
             <div className="flex flex-col">
-              <div className="w-10 h-10 bg-brand-blue flex items-center justify-center mb-6 text-white shrink-0">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2zm9-13.5V9" />
-                </svg>
+              <div className="w-10 h-10 bg-brand-blue rounded-lg flex items-center justify-center mb-4 text-white shrink-0">
+                <Flag className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 mb-3 border-b border-slate-200 pb-2">Our Mission</h3>
-              <p className="text-xs text-slate-500 leading-relaxed font-medium">To deliver innovative and high-performance sportswear that elevates athletes and brands globally.</p>
+              <h3 className="font-display text-base font-semibold text-slate-900 mb-2">
+                Our Mission
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Deliver technical, durable custom sportswear that helps teams and private-label brands perform and stand out.
+              </p>
             </div>
             <div className="flex flex-col">
-              <div className="w-10 h-10 bg-brand-blue flex items-center justify-center mb-6 text-white shrink-0">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                </svg>
+              <div className="w-10 h-10 bg-brand-blue rounded-lg flex items-center justify-center mb-4 text-white shrink-0">
+                <ShieldCheck className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 mb-3 border-b border-slate-200 pb-2">Quality Assurance</h3>
-              <p className="text-xs text-slate-500 leading-relaxed font-medium">Rigorous multi-stage quality control ensuring every stitch meets international export standards.</p>
+              <h3 className="font-display text-base font-semibold text-slate-900 mb-2">
+                Quality Assurance
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Multi-stage inspection across fabric GSM, sublimation colorfastness, seam tensile strength, and size grading.
+              </p>
             </div>
             <div className="flex flex-col">
-              <div className="w-10 h-10 bg-brand-blue flex items-center justify-center mb-6 text-white shrink-0">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-                </svg>
+              <div className="w-10 h-10 bg-brand-blue rounded-lg flex items-center justify-center mb-4 text-white shrink-0">
+                <Globe className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 mb-3 border-b border-slate-200 pb-2">Global Export</h3>
-              <p className="text-xs text-slate-500 leading-relaxed font-medium">Seamless international shipping to USA, UK, Europe, and Australia with reliable logistics.</p>
+              <h3 className="font-display text-base font-semibold text-slate-900 mb-2">
+                Global Export Logistics
+              </h3>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Direct door-to-door air express and ocean freight shipping to the USA, UK, Europe, Australia, and beyond.
+              </p>
             </div>
           </div>
         </div>

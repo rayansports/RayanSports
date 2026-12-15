@@ -2,62 +2,150 @@
   "entities": {
     "Category": {
       "title": "Category",
-      "description": "Product category",
+      "description": "Sportswear product category",
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "slug": { "type": "string" },
-        "image": { "type": "string" },
-        "description": { "type": "string" },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 120, "pattern": "^[a-z0-9-]+$" },
+        "image": { "type": "string", "maxLength": 1000 },
+        "description": { "type": "string", "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "slug", "image", "description", "createdAt"]
     },
     "Product": {
       "title": "Product",
-      "description": "A single product in a category",
+      "description": "Custom manufactured sportswear product line",
       "type": "object",
       "properties": {
-        "categoryId": { "type": "string" },
-        "name": { "type": "string" },
-        "slug": { "type": "string" },
-        "image": { "type": "string" },
-        "description": { "type": "string" },
-        "features": { "type": "array", "items": { "type": "string" } },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "slug": { "type": "string", "maxLength": 200, "pattern": "^[a-z0-9-]+$" },
+        "image": { "type": "string", "maxLength": 1000 },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "mediaUrls": { "type": "array" },
+        "description": { "type": "string", "maxLength": 10000 },
+        "features": { "type": "array" },
+        "price": { "type": "string", "maxLength": 100 },
+        "sku": { "type": "string", "maxLength": 100 },
+        "isActive": { "type": "boolean" },
+        "articles": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["categoryId", "name", "slug", "image", "description", "features", "createdAt"]
     },
-    "Inquiry": {
-      "title": "Inquiry",
-      "description": "A customer request for a quotation.",
+    "Slide": {
+      "title": "Slide",
+      "description": "Homepage hero banner slide",
       "type": "object",
       "properties": {
-        "productName": { "type": "string", "description": "Name of the requested product" },
-        "quantity": { "type": "string", "description": "Requested quantity" },
-        "size": { "type": "string", "description": "Requested size" },
-        "fabric": { "type": "string", "description": "Preferred fabric" },
-        "printingMethod": { "type": "string", "description": "Preferred printing method" },
-        "logoUrl": { "type": "string", "description": "URL to the uploaded logo image" },
-        "name": { "type": "string", "description": "Customer's name" },
-        "email": { "type": "string", "description": "Customer's email address" },
-        "phone": { "type": "string", "description": "Customer's phone/WhatsApp number" },
-        "country": { "type": "string", "description": "Customer's country" },
-        "message": { "type": "string", "description": "Additional message" },
-        "status": { "type": "string", "description": "Status of the inquiry", "enum": ["new", "contacted"] },
+        "image": { "type": "string", "maxLength": 1000 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 500 },
+        "buttonText": { "type": "string", "maxLength": 60 },
+        "buttonLink": { "type": "string", "maxLength": 200 },
+        "enabled": { "type": "boolean" },
+        "order": { "type": "number" }
+      },
+      "required": ["image", "title", "subtitle", "buttonText", "buttonLink", "enabled", "order"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "B2B manufacturing purchase order",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 100 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerEmail": { "type": "string", "maxLength": 150 },
+        "customerPhone": { "type": "string", "maxLength": 50 },
+        "shippingAddress": { "type": "string", "maxLength": 500 },
+        "trackingNumber": { "type": "string", "maxLength": 120 },
+        "items": { "type": "array" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "processing", "shipped", "delivered", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "customerName", "customerEmail", "items", "totalAmount", "status", "createdAt"]
+    },
+    "Inquiry": {
+      "title": "Inquiry",
+      "description": "Customer B2B quotation request",
+      "type": "object",
+      "properties": {
+        "productName": { "type": "string", "maxLength": 200 },
+        "quantity": { "type": "string", "maxLength": 100 },
+        "size": { "type": "string", "maxLength": 80 },
+        "fabric": { "type": "string", "maxLength": 100 },
+        "printingMethod": { "type": "string", "maxLength": 100 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 50 },
+        "country": { "type": "string", "maxLength": 100 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["new", "contacted"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["productName", "quantity", "size", "fabric", "printingMethod", "name", "email", "phone", "country", "status", "createdAt"]
     },
-    "Admin": {
-      "title": "Admin",
-      "description": "Admin configuration and state",
+    "Settings": {
+      "title": "Settings",
+      "description": "Storefront and contact configuration",
       "type": "object",
       "properties": {
-        "email": { "type": "string" },
-        "role": { "type": "string", "enum": ["superadmin"] }
+        "companyName": { "type": "string", "maxLength": 120 },
+        "contactWhatsapp": { "type": "string", "maxLength": 30 },
+        "contactEmail": { "type": "string", "maxLength": 150 },
+        "footerAddress": { "type": "string", "maxLength": 300 },
+        "logoUrl": { "type": "string", "maxLength": 1000 },
+        "maintenanceMode": { "type": "boolean" },
+        "seoTitle": { "type": "string", "maxLength": 200 },
+        "seoDescription": { "type": "string", "maxLength": 500 },
+        "seoKeywords": { "type": "string", "maxLength": 500 },
+        "socialFacebook": { "type": "string", "maxLength": 300 },
+        "socialInstagram": { "type": "string", "maxLength": 300 },
+        "socialTwitter": { "type": "string", "maxLength": 300 },
+        "socialTiktok": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["companyName", "contactWhatsapp", "contactEmail", "footerAddress"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized system administrator keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "manager"] }
       },
       "required": ["email", "role"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Internal CRM staff account",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin", "manager", "editor", "viewer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "Page": {
+      "title": "Page",
+      "description": "Custom CMS markdown page",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "slug": { "type": "string", "maxLength": 200, "pattern": "^[a-z0-9-]+$" },
+        "content": { "type": "string", "maxLength": 50000 },
+        "metaDescription": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "slug", "content", "metaDescription", "isActive", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -67,15 +155,35 @@
     },
     "products": {
       "schema": { "$ref": "#/entities/Product" },
-      "description": "Stores all products"
+      "description": "Stores custom sportswear products"
+    },
+    "slideshow": {
+      "schema": { "$ref": "#/entities/Slide" },
+      "description": "Stores homepage hero slides"
+    },
+    "orders": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Stores B2B production orders"
     },
     "inquiries": {
       "schema": { "$ref": "#/entities/Inquiry" },
-      "description": "Stores user inquiries mapping to the Inquiry entity"
+      "description": "Stores customer quote inquiries"
+    },
+    "settings": {
+      "schema": { "$ref": "#/entities/Settings" },
+      "description": "Stores global platform settings"
     },
     "admins": {
       "schema": { "$ref": "#/entities/Admin" },
-      "description": "Stores admins who can view/manage inquiries"
+      "description": "Stores authorized admin UIDs and roles"
+    },
+    "users": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Stores internal staff records"
+    },
+    "pages": {
+      "schema": { "$ref": "#/entities/Page" },
+      "description": "Stores CMS pages"
     }
   }
 }
