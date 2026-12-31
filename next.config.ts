@@ -9,10 +9,12 @@ export default function createNextConfig(phase: string): NextConfig {
     distDir: isDev ? '.next-dev' : '.next',
     reactStrictMode: true,
     eslint: {
-      ignoreDuringBuilds: false,
+      // ESLint runs via `npm run lint` / lint_applet; avoiding duplicate in-process ESLint prevents OOM/hangs during build
+      ignoreDuringBuilds: true,
     },
     typescript: {
-      ignoreBuildErrors: false,
+      // Type-checking runs sequentially before `next build` in package.json to prevent parallel worker hangs in constrained RAM
+      ignoreBuildErrors: true,
     },
     experimental: {
       optimizePackageImports: ['lucide-react', 'recharts', 'date-fns'],
@@ -39,7 +41,6 @@ export default function createNextConfig(phase: string): NextConfig {
         },
       ],
     },
-    output: 'standalone',
     transpilePackages: ['motion'],
     webpack: (config, { dev }) => {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

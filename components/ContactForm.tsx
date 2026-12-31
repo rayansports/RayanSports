@@ -18,6 +18,18 @@ export default function ContactForm() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const prefilledWhatsappHref = `${COMPANY_INFO.whatsappHref}?text=${encodeURIComponent(
+    [
+      'Hello RayanSports, I have an inquiry:',
+      subject.trim() ? `Subject: ${subject.trim()}` : '',
+      name.trim() ? `Name: ${name.trim()}` : '',
+      country.trim() ? `Country: ${country.trim()}` : '',
+      message.trim() ? `Details: ${message.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+  )}`;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!db) {
@@ -100,15 +112,20 @@ export default function ContactForm() {
       </div>
 
       {error && (
-        <div className="p-3 rounded-lg bg-red-500/15 border border-red-500/30 text-xs text-red-200">
+        <div role="alert" className="p-3 rounded-lg bg-red-500/15 border border-red-500/30 text-xs text-red-200">
           {error}
         </div>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Full Name *</label>
+          <label htmlFor="contact-name" className="block text-xs font-medium text-slate-300 mb-1.5">
+            Full Name *
+          </label>
           <input
+            id="contact-name"
+            name="name"
+            autoComplete="name"
             required
             type="text"
             maxLength={100}
@@ -119,8 +136,13 @@ export default function ContactForm() {
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Email *</label>
+          <label htmlFor="contact-email" className="block text-xs font-medium text-slate-300 mb-1.5">
+            Email *
+          </label>
           <input
+            id="contact-email"
+            name="email"
+            autoComplete="email"
             required
             type="email"
             maxLength={150}
@@ -131,8 +153,13 @@ export default function ContactForm() {
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Phone / WhatsApp *</label>
+          <label htmlFor="contact-phone" className="block text-xs font-medium text-slate-300 mb-1.5">
+            Phone / WhatsApp *
+          </label>
           <input
+            id="contact-phone"
+            name="phone"
+            autoComplete="tel"
             required
             type="tel"
             maxLength={50}
@@ -143,8 +170,13 @@ export default function ContactForm() {
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1.5">Country *</label>
+          <label htmlFor="contact-country" className="block text-xs font-medium text-slate-300 mb-1.5">
+            Country *
+          </label>
           <input
+            id="contact-country"
+            name="country"
+            autoComplete="country-name"
             required
             type="text"
             maxLength={100}
@@ -157,8 +189,12 @@ export default function ContactForm() {
       </div>
 
       <div>
-        <label className="block text-xs font-medium text-slate-300 mb-1.5">Subject / Product Line *</label>
+        <label htmlFor="contact-subject" className="block text-xs font-medium text-slate-300 mb-1.5">
+          Subject / Product Line *
+        </label>
         <input
+          id="contact-subject"
+          name="subject"
           required
           type="text"
           maxLength={200}
@@ -170,8 +206,12 @@ export default function ContactForm() {
       </div>
 
       <div>
-        <label className="block text-xs font-medium text-slate-300 mb-1.5">Message *</label>
+        <label htmlFor="contact-message" className="block text-xs font-medium text-slate-300 mb-1.5">
+          Message *
+        </label>
         <textarea
+          id="contact-message"
+          name="message"
           required
           rows={4}
           maxLength={2000}
@@ -192,7 +232,7 @@ export default function ContactForm() {
           <span>{submitting ? 'Sending...' : 'Submit Inquiry'}</span>
         </button>
         <a
-          href={COMPANY_INFO.whatsappHref}
+          href={prefilledWhatsappHref}
           target="_blank"
           rel="noopener noreferrer"
           className="flex-1 inline-flex justify-center items-center gap-2 px-5 py-3 border border-emerald-500 rounded-lg text-sm font-semibold text-emerald-400 hover:bg-emerald-500 hover:text-white transition-colors"

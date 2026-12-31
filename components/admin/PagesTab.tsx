@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   collection,
   query,
@@ -15,7 +15,28 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { handleFirestoreError, OperationType } from '@/app/admin/utils';
-import { Plus, Edit2, Trash2, X, Check, FileText, AlertCircle } from 'lucide-react';
+import {
+  Plus,
+  Edit2,
+  Trash2,
+  X,
+  Check,
+  FileText,
+  Search,
+  Eye,
+  EyeOff,
+  ExternalLink,
+} from 'lucide-react';
+import { format } from 'date-fns';
+import TabSkeleton from './TabSkeleton';
+import { useAdminData } from './AdminDataProvider';
+import { useAdminFeedback } from './AdminFeedback';
+import {
+  type FirestoreTimestampLike,
+  extractFriendlyError,
+  slugifyValue,
+  toDateSafe,
+} from './types';
 
 interface PageRecord {
   id: string;
@@ -24,35 +45,32 @@ interface PageRecord {
   content: string;
   metaDescription: string;
   isActive: boolean;
-  createdAt?: { toDate?: () => Date };
-  updatedAt?: { toDate?: () => Date };
+  createdAt?: FirestoreTimestampLike;
+  updatedAt?: FirestoreTimestampLike;
 }
 
+const INITIAL_FORM = {
+  title: '',
+  slug: '',
+  content: '',
+  metaDescription: '',
+  isActive: true,
+};
+
 export default function PagesTab() {
+  const { intent, setIntent } = useAdminData();
+  const { success, error: showError, confirm } = useAdminFeedback();
+
   const [pages, setPages] = useState<PageRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
+  const [searchQuery, setSearchQuery] = useState('');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-
-  const initialFormState = {
-    title: '',
-    slug: '',
-    content: '',
-    metaDescription: '',
-    isActive: true,
-  };
-  const [formData, setFormData] = useState(initialFormState);
+  const [formData, setFormData] = useState(INITIAL_FORM);
 
   useEffect(() => {
-    const q = query(
-      collection(db, 'pages'),
-      orderBy('createdAt', 'desc'),
-      limit(50)
-    );
+    const q = query(collection(db, 'pages'), orderBy('createdAt', 'desc'), limit(50));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
@@ -61,31 +79,39 @@ export default function PagesTab() {
         );
         setLoading(false);
       },
-      (error) => {
+      (err) => {
         setLoading(false);
         try {
-          handleFirestoreError(error, OperationType.LIST, 'pages');
-        } catch (err) {
-          setNotice({
-            type: 'error',
-            message: err instanceof Error ? err.message : 'Unable to load pages.',
-          });
+          handleFirestoreError(err, OperationType.LIST, 'pages');
+        } catch (wrapped) {
+          showError(extractFriendlyError(wrapped, 'Unable to load pages.'));
         }
       }
     );
 
     return () => unsubscribe();
-  }, []);
+  }, [showError]);
 
-  const showNotice = (type: 'success' | 'error', message: string) => {
-    setNotice({ type, message });
-    setTimeout(() => {
-      setNotice((curr) => (curr?.message === message ? null : curr));
-    }, 4000);
-  };
+  useEffect(() => {
+    if (intent?.type !== 'new-page') return;
+    Promise.resolve().then(() => {
+      setEditingId(null);
+      setFormData(INITIAL_FORM);
+      setIsFormOpen(true);
+      setIntent(null);
+    });
+  }, [intent, setIntent]);
+
+  useEffect(() => {
+    if (!isFormOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFormOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFormOpen]);
 
   const openForm = (page?: PageRecord) => {
-    setNotice(null);
     if (page) {
       setEditingId(page.id);
       setFormData({
@@ -97,19 +123,9 @@ export default function PagesTab() {
       });
     } else {
       setEditingId(null);
-      setFormData(initialFormState);
+      setFormData(INITIAL_FORM);
     }
     setIsFormOpen(true);
-  };
-
-  const generateSlug = (name: string) => {
-    return (
-      name
-        .toLowerCase()
-        .trim()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)+/g, '') || 'page'
-    );
   };
 
   const savePage = async (e: React.FormEvent) => {
@@ -117,7 +133,7 @@ export default function PagesTab() {
     setSaving(true);
     try {
       const id = editingId || `page-${Date.now()}`;
-      const slug = generateSlug(formData.slug || formData.title);
+      const slug = slugifyValue(formData.slug || formData.title, 'page');
 
       if (editingId) {
         await updateDoc(doc(db, 'pages', id), {
@@ -128,7 +144,7 @@ export default function PagesTab() {
           isActive: formData.isActive,
           updatedAt: serverTimestamp(),
         });
-        showNotice('success', `Page "${formData.title.trim()}" updated.`);
+        success(`Page "${formData.title.trim()}" updated.`);
       } else {
         await setDoc(doc(db, 'pages', id), {
           title: formData.title.trim(),
@@ -139,333 +155,309 @@ export default function PagesTab() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        showNotice('success', `Page "${formData.title.trim()}" created.`);
+        success(`Page "${formData.title.trim()}" created.`);
       }
       setIsFormOpen(false);
-    } catch (error) {
+    } catch (err) {
       try {
-        handleFirestoreError(error, OperationType.WRITE, 'pages');
-      } catch (err) {
-        showNotice(
-          'error',
-          err instanceof Error ? err.message : 'Failed to save page.'
-        );
+        handleFirestoreError(err, OperationType.WRITE, 'pages');
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to save page.'));
       }
     } finally {
       setSaving(false);
     }
   };
 
-  const deletePage = async (id: string, title: string) => {
+  const togglePageActive = async (page: PageRecord) => {
     try {
-      await deleteDoc(doc(db, 'pages', id));
-      setConfirmDeleteId(null);
-      showNotice('success', `Deleted page "${title}".`);
-    } catch (error) {
+      await updateDoc(doc(db, 'pages', page.id), {
+        isActive: !page.isActive,
+        updatedAt: serverTimestamp(),
+      });
+      success(
+        !page.isActive ? `"${page.title}" published.` : `"${page.title}" hidden.`
+      );
+    } catch (err) {
       try {
-        handleFirestoreError(error, OperationType.DELETE, `pages/${id}`);
-      } catch (err) {
-        showNotice(
-          'error',
-          err instanceof Error ? err.message : 'Failed to delete page.'
-        );
+        handleFirestoreError(err, OperationType.UPDATE, `pages/${page.id}`);
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to update page status.'));
       }
     }
   };
 
+  const handleDeletePage = async (page: PageRecord) => {
+    const ok = await confirm({
+      title: 'Delete Page?',
+      description: `Permanently delete "/${page.slug}" (${page.title})?`,
+      confirmLabel: 'Delete Page',
+      destructive: true,
+    });
+    if (!ok) return;
+
+    try {
+      await deleteDoc(doc(db, 'pages', page.id));
+      success(`Deleted page "${page.title}".`);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `pages/${page.id}`);
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to delete page.'));
+      }
+    }
+  };
+
+  const filteredPages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return pages;
+    return pages.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.slug.toLowerCase().includes(q) ||
+        (p.metaDescription || '').toLowerCase().includes(q)
+    );
+  }, [pages, searchQuery]);
+
+  if (loading) {
+    return <TabSkeleton variant="table" />;
+  }
+
   return (
-    <div className="space-y-6 animate-in fade-in duration-500">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-2 gap-4">
+    <div className="space-y-5">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
-          <h2 className="text-xl font-black uppercase tracking-widest text-slate-900 leading-none">
-            Pages Management
-          </h2>
-          <p className="text-xs font-bold text-slate-500 mt-1 uppercase tracking-widest">
-            Manage custom pages (e.g. Terms, Privacy, FAQ, Sizing Guide)
+          <h2 className="font-display text-lg font-bold text-slate-900">CMS Pages</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Create custom pages like Privacy Policy, Terms, FAQ, or Sizing Guides
           </p>
         </div>
-        <div className="flex gap-2">
+
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-56">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Search pages..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
+            />
+          </div>
           <button
             type="button"
             onClick={() => openForm()}
-            className="bg-brand-blue border-2 border-brand-blue text-white px-4 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest hover:bg-blue-700 hover:border-blue-700 transition shadow-sm flex items-center gap-2"
+            className="bg-brand-blue text-white px-4 py-2 rounded-lg text-xs font-semibold hover:bg-blue-700 transition-colors inline-flex items-center gap-1.5"
           >
-            <Plus className="w-3.5 h-3.5" /> New Page
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Page</span>
           </button>
         </div>
       </div>
 
-      {notice && (
-        <div
-          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-bold ${
-            notice.type === 'error'
-              ? 'bg-red-50 border-red-200 text-red-700'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notice.type === 'error' ? (
-              <AlertCircle className="w-4 h-4 shrink-0" />
-            ) : (
-              <Check className="w-4 h-4 shrink-0" />
-            )}
-            <span>{notice.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="p-1 rounded hover:bg-black/5"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {isFormOpen ? (
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden mb-8 border-b-4 border-b-brand-blue">
-          <div className="bg-slate-50 px-6 py-4 flex justify-between items-center border-b border-slate-200">
-            <h3 className="text-sm font-black uppercase tracking-widest text-slate-800">
+      {isFormOpen && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="bg-slate-50 px-5 py-3.5 flex justify-between items-center border-b border-slate-200">
+            <h3 className="font-display text-sm font-bold text-slate-900">
               {editingId ? 'Edit Page' : 'Add New Page'}
             </h3>
             <button
               type="button"
               onClick={() => setIsFormOpen(false)}
-              className="text-slate-400 hover:text-red-500 transition-colors p-1 rounded-full hover:bg-red-50"
+              aria-label="Close form"
+              className="text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-200/70"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="p-6">
-            <form onSubmit={savePage} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                    Page Title
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={formData.title}
-                    onChange={(e) =>
-                      setFormData({ ...formData, title: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all"
-                    placeholder="e.g. Privacy Policy"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                    URL Slug
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.slug}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        slug: generateSlug(e.target.value),
-                      })
-                    }
-                    className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue outline-none transition-all placeholder:text-slate-300"
-                    placeholder="privacy-policy"
-                  />
-                </div>
-                <div className="md:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900">Page Status</h3>
-                    <p className="text-xs text-slate-500 mt-1">
-                      If turned off, this page will return a 404 error.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFormData({ ...formData, isActive: !formData.isActive })
-                    }
-                    className={`flex items-center justify-center p-1 rounded-full transition-colors w-12 h-6 ${
-                      formData.isActive ? 'bg-brand-blue' : 'bg-slate-300'
-                    }`}
-                  >
-                    <div
-                      className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                        formData.isActive ? 'translate-x-3' : '-translate-x-3'
-                      }`}
-                    />
-                  </button>
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                    Meta Description (SEO)
-                  </label>
-                  <textarea
-                    value={formData.metaDescription}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        metaDescription: e.target.value,
-                      })
-                    }
-                    className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue outline-none transition-all"
-                    rows={2}
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                    Page Content (Markdown)
-                  </label>
-                  <textarea
-                    required
-                    value={formData.content}
-                    onChange={(e) =>
-                      setFormData({ ...formData, content: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg p-4 text-sm font-mono focus:ring-2 focus:ring-brand-blue outline-none transition-all min-h-[300px]"
-                    placeholder="# Heading 1&#10;Write markdown content here..."
-                  />
-                </div>
+          <form onSubmit={savePage} className="p-5 sm:p-6 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Page Title *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={formData.title}
+                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
+                  placeholder="e.g. Privacy Policy"
+                />
               </div>
-              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  URL Slug (auto-generated if blank)
+                </label>
+                <input
+                  type="text"
+                  value={formData.slug}
+                  onChange={(e) =>
+                    setFormData({ ...formData, slug: slugifyValue(e.target.value, '') })
+                  }
+                  className="w-full border border-slate-300 rounded-lg p-2.5 text-sm font-mono focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
+                  placeholder="privacy-policy"
+                />
+              </div>
+              <div className="md:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">Published Status</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Hidden pages return 404 to visitors until turned back on.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setIsFormOpen(false)}
-                  className="px-6 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest text-slate-500 hover:bg-slate-100 transition-colors"
+                  role="switch"
+                  aria-checked={formData.isActive}
+                  onClick={() => setFormData({ ...formData, isActive: !formData.isActive })}
+                  className={`relative w-11 h-6 rounded-full transition-colors ${
+                    formData.isActive ? 'bg-brand-blue' : 'bg-slate-300'
+                  }`}
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="bg-brand-blue text-white px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest hover:bg-blue-700 transition shadow-sm flex items-center gap-2 disabled:opacity-60"
-                >
-                  <Check className="w-4 h-4" />
-                  {saving ? 'Saving...' : `${editingId ? 'Update' : 'Create'} Page`}
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white transition-transform transform ${
+                      formData.isActive ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      ) : null}
-
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-        {loading ? (
-          <div className="p-12 text-center">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-blue mx-auto mb-4" />
-            <p className="text-slate-500 text-sm font-bold uppercase tracking-widest">
-              Loading Pages...
-            </p>
-          </div>
-        ) : pages.length === 0 ? (
-          <div className="p-16 text-center flex flex-col items-center justify-center">
-            <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-4">
-              <FileText className="w-8 h-8 text-slate-300" />
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Meta Description (for Google &amp; AI Search)
+                </label>
+                <textarea
+                  value={formData.metaDescription}
+                  onChange={(e) =>
+                    setFormData({ ...formData, metaDescription: e.target.value })
+                  }
+                  className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
+                  rows={2}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Page Content (Markdown) *
+                </label>
+                <textarea
+                  required
+                  value={formData.content}
+                  onChange={(e) => setFormData({ ...formData, content: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg p-3.5 text-sm font-mono focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none min-h-[260px]"
+                  placeholder="# Heading 1&#10;Write markdown content here..."
+                />
+              </div>
             </div>
-            <h3 className="text-sm font-black uppercase tracking-widest text-slate-800 mb-2">
-              No Pages Found
-            </h3>
-            <p className="text-slate-500 text-xs">
-              There are no custom pages. Click New Page to create one.
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setIsFormOpen(false)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="bg-brand-blue text-white px-5 py-2 rounded-lg text-xs font-semibold hover:bg-blue-700 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{saving ? 'Saving...' : editingId ? 'Update Page' : 'Create Page'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {filteredPages.length === 0 ? (
+          <div className="p-14 text-center flex flex-col items-center">
+            <FileText className="w-9 h-9 text-slate-300 mb-3" />
+            <h3 className="text-sm font-semibold text-slate-900 mb-1">No Pages Found</h3>
+            <p className="text-xs text-slate-500">
+              {searchQuery
+                ? 'Try clearing your search.'
+                : 'Click "New Page" to publish a custom storefront page.'}
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200">
-                  <th className="p-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
-                    Page Title
-                  </th>
-                  <th className="p-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
-                    Slug
-                  </th>
-                  <th className="p-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
-                    Status
-                  </th>
-                  <th className="p-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
-                    Last Updated
-                  </th>
-                  <th className="p-4 text-[10px] font-black uppercase tracking-widest text-slate-500 text-right">
-                    Actions
-                  </th>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                  <th className="p-4">Page Title</th>
+                  <th className="p-4">URL</th>
+                  <th className="p-4">Status</th>
+                  <th className="p-4">Last Updated</th>
+                  <th className="p-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {pages.map((page) => (
-                  <tr key={page.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="p-4">
-                      <div className="font-bold text-slate-900 text-sm">
-                        {page.title}
-                      </div>
-                    </td>
-                    <td className="p-4 text-xs font-mono text-slate-500">
-                      /{page.slug}
-                    </td>
-                    <td className="p-4">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-widest ${
-                          page.isActive
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-slate-100 text-slate-500'
-                        }`}
-                      >
-                        {page.isActive ? 'Active' : 'Hidden'}
-                      </span>
-                    </td>
-                    <td className="p-4 text-xs text-slate-600 font-medium whitespace-nowrap">
-                      {page.updatedAt?.toDate?.()?.toLocaleDateString() ||
-                        page.createdAt?.toDate?.()?.toLocaleDateString() ||
-                        'Recent'}
-                    </td>
-                    <td className="p-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <a
-                          href={`/${page.slug}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2.5 py-1.5 text-xs font-bold text-slate-500 hover:bg-slate-100 rounded-lg transition-colors border border-transparent hover:border-slate-200"
-                          title="View Page"
+                {filteredPages.map((page) => {
+                  const dateObj = toDateSafe(page.updatedAt) || toDateSafe(page.createdAt);
+                  return (
+                    <tr key={page.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="p-4 font-semibold text-slate-900">{page.title}</td>
+                      <td className="p-4 text-xs font-mono text-slate-500">/{page.slug}</td>
+                      <td className="p-4">
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded text-[11px] font-semibold ${
+                            page.isActive
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
                         >
-                          View
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => openForm(page)}
-                          className="p-1.5 text-brand-blue hover:bg-blue-100 rounded-lg transition-colors border border-transparent hover:border-blue-200"
-                          title="Edit Page"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        {confirmDeleteId === page.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => deletePage(page.id, page.title)}
-                              className="px-2 py-1 bg-red-600 text-white rounded text-[10px] font-black uppercase"
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1 bg-slate-100 text-slate-600 rounded text-[10px] font-black uppercase"
-                            >
-                              No
-                            </button>
-                          </div>
-                        ) : (
+                          {page.isActive ? 'Published' : 'Hidden'}
+                        </span>
+                      </td>
+                      <td className="p-4 text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        {dateObj ? format(dateObj, 'MMM d, yyyy') : 'Recent'}
+                      </td>
+                      <td className="p-4 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <a
+                            href={`/${page.slug}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+                            title="Open live page"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </a>
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteId(page.id)}
-                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-200"
-                            title="Delete Page"
+                            onClick={() => togglePageActive(page)}
+                            className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg"
+                            title={page.isActive ? 'Hide page' : 'Publish page'}
+                          >
+                            {page.isActive ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openForm(page)}
+                            className="p-1.5 text-brand-blue hover:bg-blue-50 rounded-lg"
+                            title="Edit page"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePage(page)}
+                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                            title="Delete page"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

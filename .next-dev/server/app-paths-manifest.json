@@ -1,10 +1,8 @@
 {
-  "/page": "app/page.js",
-  "/about/page": "app/about/page.js",
-  "/contact/page": "app/contact/page.js",
+  "/manifest.webmanifest/route": "app/manifest.webmanifest/route.js",
   "/admin/page": "app/admin/page.js",
+  "/page": "app/page.js",
   "/products/page": "app/products/page.js",
-  "/products/[categorySlug]/page": "app/products/[categorySlug]/page.js",
-  "/products/[categorySlug]/[productSlug]/page": "app/products/[categorySlug]/[productSlug]/page.js",
+  "/contact/page": "app/contact/page.js",
   "/request-quote/page": "app/request-quote/page.js"
 }

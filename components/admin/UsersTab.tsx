@@ -24,10 +24,19 @@ import {
   Mail,
   Users,
   UserPlus,
-  AlertCircle,
   KeyRound,
+  Copy,
 } from 'lucide-react';
+import { format } from 'date-fns';
 import Dropdown from './Dropdown';
+import TabSkeleton from './TabSkeleton';
+import { useAdminFeedback } from './AdminFeedback';
+import {
+  type FirestoreTimestampLike,
+  copyTextSafe,
+  extractFriendlyError,
+  toDateSafe,
+} from './types';
 
 interface AdminRecord {
   id: string;
@@ -39,24 +48,24 @@ interface UserRecord {
   id: string;
   email: string;
   role: string;
-  createdAt?: { toDate?: () => Date };
+  createdAt?: FirestoreTimestampLike;
 }
 
 export default function UsersTab() {
+  const { success, error: showError, confirm } = useAdminFeedback();
+
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [admins, setAdmins] = useState<AdminRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<{ type: 'admin' | 'user'; id: string } | null>(null);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [formType, setFormType] = useState<'admin' | 'user'>('user');
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-
   const [formData, setFormData] = useState({ id: '', email: '', role: 'editor' });
 
   const currentUid = auth?.currentUser?.uid || '';
+  const currentEmail = auth?.currentUser?.email || '';
 
   useEffect(() => {
     const qAdmins = query(collection(db, 'admins'), limit(50));
@@ -67,23 +76,16 @@ export default function UsersTab() {
           snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminRecord, 'id'>) }))
         );
       },
-      (error) => {
+      (err) => {
         try {
-          handleFirestoreError(error, OperationType.LIST, 'admins');
-        } catch (err) {
-          setNotice({
-            type: 'error',
-            message: err instanceof Error ? err.message : 'Unable to load admins.',
-          });
+          handleFirestoreError(err, OperationType.LIST, 'admins');
+        } catch (wrapped) {
+          showError(extractFriendlyError(wrapped, 'Unable to load admins.'));
         }
       }
     );
 
-    const qUsers = query(
-      collection(db, 'users'),
-      orderBy('createdAt', 'desc'),
-      limit(50)
-    );
+    const qUsers = query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(50));
     const unSubUsers = onSnapshot(
       qUsers,
       (snapshot) => {
@@ -92,15 +94,12 @@ export default function UsersTab() {
         );
         setLoading(false);
       },
-      (error) => {
+      (err) => {
         setLoading(false);
         try {
-          handleFirestoreError(error, OperationType.LIST, 'users');
-        } catch (err) {
-          setNotice({
-            type: 'error',
-            message: err instanceof Error ? err.message : 'Unable to load users.',
-          });
+          handleFirestoreError(err, OperationType.LIST, 'users');
+        } catch (wrapped) {
+          showError(extractFriendlyError(wrapped, 'Unable to load users.'));
         }
       }
     );
@@ -109,17 +108,9 @@ export default function UsersTab() {
       unSubAdmins();
       unSubUsers();
     };
-  }, []);
-
-  const showNotice = (type: 'success' | 'error', message: string) => {
-    setNotice({ type, message });
-    setTimeout(() => {
-      setNotice((curr) => (curr?.message === message ? null : curr));
-    }, 4500);
-  };
+  }, [showError]);
 
   const openForm = (type: 'admin' | 'user', record?: AdminRecord | UserRecord) => {
-    setNotice(null);
     setFormType(type);
     if (record) {
       setIsEditing(true);
@@ -146,8 +137,7 @@ export default function UsersTab() {
       if (formType === 'admin') {
         const cleanUid = formData.id.trim();
         if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) {
-          showNotice(
-            'error',
+          showError(
             'Enter a valid Firebase Auth UID (letters, numbers, hyphens, or underscores).'
           );
           setSaving(false);
@@ -155,149 +145,147 @@ export default function UsersTab() {
         }
 
         if (isEditing) {
-          await updateDoc(doc(db, 'admins', cleanUid), {
-            role: formData.role,
-          });
-          showNotice('success', `Updated role for admin ${formData.email}.`);
+          await updateDoc(doc(db, 'admins', cleanUid), { role: formData.role });
+          success(`Updated role for admin ${formData.email}.`);
         } else {
           await setDoc(doc(db, 'admins', cleanUid), {
             email: formData.email.trim(),
             role: formData.role,
           });
-          showNotice('success', `Assigned admin role to ${formData.email.trim()}.`);
+          success(`Assigned admin role to ${formData.email.trim()}.`);
         }
+      } else if (isEditing) {
+        await updateDoc(doc(db, 'users', formData.id), { role: formData.role });
+        success(`Updated role for ${formData.email}.`);
       } else {
-        if (isEditing) {
-          await updateDoc(doc(db, 'users', formData.id), {
-            role: formData.role,
-          });
-          showNotice('success', `Updated role for ${formData.email}.`);
-        } else {
-          const id = `user-${Date.now()}`;
-          await setDoc(doc(db, 'users', id), {
-            email: formData.email.trim(),
-            role: formData.role,
-            createdAt: serverTimestamp(),
-          });
-          showNotice('success', `Added staff user ${formData.email.trim()}.`);
-        }
+        const id = `user-${Date.now()}`;
+        await setDoc(doc(db, 'users', id), {
+          email: formData.email.trim(),
+          role: formData.role,
+          createdAt: serverTimestamp(),
+        });
+        success(`Added staff user ${formData.email.trim()}.`);
       }
       setIsFormOpen(false);
-    } catch (error) {
+    } catch (err) {
       try {
         handleFirestoreError(
-          error,
+          err,
           OperationType.WRITE,
           formType === 'admin' ? 'admins' : 'users'
         );
-      } catch (err) {
-        showNotice(
-          'error',
-          err instanceof Error ? err.message : 'Failed to save user record.'
-        );
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to save record.'));
       }
     } finally {
       setSaving(false);
     }
   };
 
-  const deleteRecord = async (type: 'admin' | 'user', id: string, email: string) => {
+  const handleDeleteRecord = async (type: 'admin' | 'user', id: string, email: string) => {
+    const ok = await confirm({
+      title: type === 'admin' ? 'Remove Administrator?' : 'Remove Staff User?',
+      description: `Revoke access record for "${email}"?`,
+      confirmLabel: 'Remove',
+      destructive: true,
+    });
+    if (!ok) return;
+
     try {
       await deleteDoc(doc(db, type === 'admin' ? 'admins' : 'users', id));
-      setConfirmDelete(null);
-      showNotice('success', `Removed ${email}.`);
-    } catch (error) {
+      success(`Removed ${email}.`);
+    } catch (err) {
       try {
         handleFirestoreError(
-          error,
+          err,
           OperationType.DELETE,
           `${type === 'admin' ? 'admins' : 'users'}/${id}`
         );
-      } catch (err) {
-        showNotice(
-          'error',
-          err instanceof Error ? err.message : 'Failed to delete record.'
-        );
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to remove record.'));
       }
     }
   };
 
+  if (loading) {
+    return <TabSkeleton variant="table" />;
+  }
+
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+    <div className="space-y-5">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div>
-          <h2 className="text-xl font-black uppercase tracking-widest text-slate-900 leading-none">
-            Administration &amp; Roles
+          <h2 className="font-display text-lg font-bold text-slate-900">
+            Users &amp; Roles
           </h2>
-          <p className="text-xs font-bold text-slate-500 mt-2 uppercase tracking-widest">
+          <p className="text-xs text-slate-500 mt-0.5">
             Manage staff records and UID-verified administrators
           </p>
         </div>
-        <div className="flex flex-wrap gap-3">
+
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => openForm('user')}
-            className="bg-white border-2 border-slate-200 text-slate-700 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest hover:border-slate-300 hover:bg-slate-50 transition shadow-sm flex items-center gap-2"
+            className="bg-white border border-slate-200 text-slate-700 px-3.5 py-2 rounded-lg text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
           >
-            <UserPlus className="w-4 h-4" /> Add Staff User
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Add Staff User</span>
           </button>
           <button
             type="button"
             onClick={() => openForm('admin')}
-            className="bg-brand-blue border-2 border-brand-blue text-white px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-blue-700 hover:border-blue-700 transition shadow-sm flex items-center gap-2"
+            className="bg-brand-blue text-white px-3.5 py-2 rounded-lg text-xs font-semibold hover:bg-blue-700 inline-flex items-center gap-1.5"
           >
-            <ShieldCheck className="w-4 h-4" /> Assign Admin by UID
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Assign Admin by UID</span>
           </button>
         </div>
       </div>
 
-      {notice && (
-        <div
-          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-bold ${
-            notice.type === 'error'
-              ? 'bg-red-50 border-red-200 text-red-700'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notice.type === 'error' ? (
-              <AlertCircle className="w-4 h-4 shrink-0" />
-            ) : (
-              <Check className="w-4 h-4 shrink-0" />
-            )}
-            <span>{notice.message}</span>
+      {/* Signed-in admin quick UID helper */}
+      {currentUid && (
+        <div className="bg-blue-50/60 border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="min-w-0">
+            <span className="font-semibold text-slate-900">Your Signed-In Account:</span>{' '}
+            <span className="text-slate-700">{currentEmail}</span>
+            <div className="font-mono text-slate-600 mt-0.5 break-all">UID: {currentUid}</div>
           </div>
           <button
             type="button"
-            onClick={() => setNotice(null)}
-            className="p-1 rounded hover:bg-black/5"
+            onClick={async () => {
+              const ok = await copyTextSafe(currentUid);
+              if (ok) success('Your UID copied to clipboard.');
+            }}
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-blue-200 rounded-lg font-semibold text-brand-blue hover:bg-blue-100/60"
           >
-            <X className="w-4 h-4" />
+            <Copy className="w-3.5 h-3.5" />
+            <span>Copy My UID</span>
           </button>
         </div>
       )}
 
       {isFormOpen && (
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden mb-8 border-b-4 border-b-brand-blue">
-          <div className="bg-slate-50 px-6 py-4 flex justify-between items-center border-b border-slate-200">
-            <h3 className="text-sm font-black uppercase tracking-widest text-slate-800">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="bg-slate-50 px-5 py-3.5 flex justify-between items-center border-b border-slate-200">
+            <h3 className="font-display text-sm font-bold text-slate-900">
               {isEditing ? 'Edit' : 'Add'}{' '}
               {formType === 'admin' ? 'Administrator' : 'Staff User'}
             </h3>
             <button
               type="button"
               onClick={() => setIsFormOpen(false)}
-              className="text-slate-400 hover:text-red-500 transition-colors p-1 rounded-full hover:bg-red-50"
+              className="text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-200/70"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
-          <form onSubmit={saveRecord} className="p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <form onSubmit={saveRecord} className="p-5 sm:p-6 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {formType === 'admin' && (
                 <div className="md:col-span-2">
-                  <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                    Firebase Auth UID
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                    Firebase Auth UID *
                   </label>
                   <div className="relative">
                     <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -306,22 +294,17 @@ export default function UsersTab() {
                       type="text"
                       value={formData.id}
                       disabled={isEditing}
-                      onChange={(e) =>
-                        setFormData({ ...formData, id: e.target.value })
-                      }
-                      className="w-full border border-slate-300 rounded-lg p-3 pl-10 text-sm font-mono focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all disabled:bg-slate-100 disabled:text-slate-500"
+                      onChange={(e) => setFormData({ ...formData, id: e.target.value })}
+                      className="w-full border border-slate-300 rounded-lg p-2.5 pl-10 text-sm font-mono focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none disabled:bg-slate-100 disabled:text-slate-500"
                       placeholder="Paste Firebase Auth user UID"
                     />
                   </div>
-                  <p className="text-[10px] text-slate-400 mt-1 font-medium">
-                    Firestore security rules verify administrator permissions by matching the signed-in user&apos;s Firebase UID document.
-                  </p>
                 </div>
               )}
 
               <div>
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                  Email Address
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Email Address *
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -330,23 +313,16 @@ export default function UsersTab() {
                     type="email"
                     value={formData.email}
                     disabled={isEditing}
-                    onChange={(e) =>
-                      setFormData({ ...formData, email: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg p-3 pl-10 text-sm focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all disabled:bg-slate-100 disabled:text-slate-500"
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg p-2.5 pl-10 text-sm focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none disabled:bg-slate-100 disabled:text-slate-500"
                     placeholder="user@rayansports.com"
                   />
                 </div>
-                {isEditing && (
-                  <p className="text-[10px] uppercase font-bold text-slate-400 mt-1">
-                    Email cannot be changed after creation.
-                  </p>
-                )}
               </div>
 
               <div>
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                  Role Assignment
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Role
                 </label>
                 <Dropdown
                   value={formData.role}
@@ -368,38 +344,38 @@ export default function UsersTab() {
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-3 mt-8 pt-6 border-t border-slate-100">
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setIsFormOpen(false)}
-                className="px-6 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest text-slate-500 hover:bg-slate-100 transition-colors"
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="bg-brand-blue text-white px-8 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest hover:bg-blue-700 transition shadow-sm flex items-center gap-2 disabled:opacity-60"
+                className="bg-brand-blue text-white px-5 py-2 rounded-lg text-xs font-semibold hover:bg-blue-700 inline-flex items-center gap-1.5 disabled:opacity-60"
               >
-                <Check className="w-4 h-4" />
-                {saving ? 'Saving...' : 'Save Record'}
+                <Check className="w-3.5 h-3.5" />
+                <span>{saving ? 'Saving...' : 'Save Record'}</span>
               </button>
             </div>
           </form>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* Admins Table */}
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="bg-slate-50 px-6 py-4 border-b border-slate-200">
-            <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-brand-blue" /> System Administrators
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="bg-slate-50 px-5 py-3.5 border-b border-slate-200">
+            <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-brand-blue" />
+              <span>System Administrators</span>
             </h3>
           </div>
           {admins.length === 0 ? (
-            <div className="p-8 text-center text-slate-500 text-sm font-medium">
-              Primary owner (rayansportsofficial@gmail.com) is built into security rules. Assign additional admin UIDs above.
+            <div className="p-8 text-center text-slate-500 text-sm">
+              Primary owner (rayansportsofficial@gmail.com) is authorized by security rules. Add additional admin UIDs above.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -409,16 +385,18 @@ export default function UsersTab() {
                   className="p-4 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-full bg-blue-50 text-brand-blue flex items-center justify-center font-black shrink-0">
+                    <div className="w-9 h-9 rounded-full bg-blue-50 text-brand-blue flex items-center justify-center font-bold text-xs shrink-0">
                       {(admin.email || 'A')[0].toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-bold text-slate-900 text-sm truncate">
+                      <div className="font-semibold text-slate-900 text-sm truncate">
                         {admin.email}
                       </div>
-                      <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                        {admin.role || 'admin'} &bull;{' '}
-                        <span className="font-mono normal-case text-slate-400">
+                      <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                        <span className="capitalize font-medium text-brand-blue">
+                          {admin.role || 'admin'}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-400 truncate">
                           {admin.id}
                         </span>
                       </div>
@@ -428,44 +406,20 @@ export default function UsersTab() {
                     <button
                       type="button"
                       onClick={() => openForm('admin', admin)}
-                      className="p-2 text-slate-400 hover:text-brand-blue hover:bg-blue-50 rounded-lg transition-colors"
+                      className="p-1.5 text-slate-500 hover:text-brand-blue hover:bg-blue-50 rounded-lg"
                       title="Edit role"
                     >
                       <Edit2 className="w-4 h-4" />
                     </button>
                     {admin.id !== currentUid && (
-                      confirmDelete?.type === 'admin' &&
-                      confirmDelete.id === admin.id ? (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              deleteRecord('admin', admin.id, admin.email)
-                            }
-                            className="px-2 py-1 bg-red-600 text-white rounded text-[10px] font-black uppercase"
-                          >
-                            Delete
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDelete(null)}
-                            className="px-2 py-1 bg-slate-100 text-slate-600 rounded text-[10px] font-black uppercase"
-                          >
-                            No
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfirmDelete({ type: 'admin', id: admin.id })
-                          }
-                          className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                          title="Delete admin"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRecord('admin', admin.id, admin.email)}
+                        className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                        title="Remove admin"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     )}
                   </div>
                 </div>
@@ -474,92 +428,65 @@ export default function UsersTab() {
           )}
         </div>
 
-        {/* Users Table */}
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="bg-slate-50 px-6 py-4 border-b border-slate-200">
-            <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 flex items-center gap-2">
-              <Users className="w-5 h-5 text-slate-500" /> System Users &amp; Staff
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="bg-slate-50 px-5 py-3.5 border-b border-slate-200">
+            <h3 className="font-display text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Users className="w-4 h-4 text-slate-500" />
+              <span>Staff Directory</span>
             </h3>
           </div>
-          {loading ? (
-            <div className="p-8 text-center text-slate-500 text-sm font-medium animate-pulse">
-              Loading users...
-            </div>
-          ) : users.length === 0 ? (
-            <div className="p-8 text-center text-slate-500 text-sm font-medium">
-              No additional staff users found.
+          {users.length === 0 ? (
+            <div className="p-8 text-center text-slate-500 text-sm">
+              No additional staff records added yet.
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {users.map((user) => (
-                <div
-                  key={user.id}
-                  className="p-4 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-black shrink-0">
-                      {(user.email || 'U')[0].toUpperCase()}
+              {users.map((user) => {
+                const dateObj = toDateSafe(user.createdAt);
+                return (
+                  <div
+                    key={user.id}
+                    className="p-4 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-bold text-xs shrink-0">
+                        {(user.email || 'U')[0].toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 text-sm truncate">
+                          {user.email}
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
+                          <span className="capitalize font-medium bg-slate-100 text-slate-700 px-2 py-0.5 rounded">
+                            {user.role}
+                          </span>
+                          <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                            {dateObj ? format(dateObj, 'MMM d, yyyy') : 'Recent'}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-900 text-sm truncate">
-                        {user.email}
-                      </div>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-[10px] font-black uppercase tracking-widest bg-slate-100 text-slate-600 px-2 py-0.5 rounded leading-none">
-                          {user.role}
-                        </span>
-                        <span className="text-[10px] font-bold text-slate-400">
-                          Added{' '}
-                          {user.createdAt?.toDate?.()?.toLocaleDateString() ||
-                            'Recently'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openForm('user', user)}
-                      className="p-2 text-slate-400 hover:text-brand-blue hover:bg-blue-50 rounded-lg transition-colors"
-                      title="Edit role"
-                    >
-                      <Edit2 className="w-4 h-4" />
-                    </button>
-                    {confirmDelete?.type === 'user' &&
-                    confirmDelete.id === user.id ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            deleteRecord('user', user.id, user.email)
-                          }
-                          className="px-2 py-1 bg-red-600 text-white rounded text-[10px] font-black uppercase"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDelete(null)}
-                          className="px-2 py-1 bg-slate-100 text-slate-600 rounded text-[10px] font-black uppercase"
-                        >
-                          No
-                        </button>
-                      </div>
-                    ) : (
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() =>
-                          setConfirmDelete({ type: 'user', id: user.id })
-                        }
-                        className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete user"
+                        onClick={() => openForm('user', user)}
+                        className="p-1.5 text-slate-500 hover:text-brand-blue hover:bg-blue-50 rounded-lg"
+                        title="Edit role"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRecord('user', user.id, user.email)}
+                        className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                        title="Remove staff user"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
-                    )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

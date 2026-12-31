@@ -1,18 +1,112 @@
 'use client';
 
-import React, { useState, useEffect, Component, type ReactNode } from 'react';
+import React, { useState, useEffect, useCallback, Component, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
+import { motion, AnimatePresence } from 'motion/react';
 import { signInWithPopup, signOut, onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, googleProvider } from '@/lib/firebase';
 import AdminSidebar from '@/components/admin/AdminSidebar';
-import DashboardTab from '@/components/admin/DashboardTab';
-import InquiriesTab from '@/components/admin/InquiriesTab';
-import SlideshowTab from '@/components/admin/SlideshowTab';
-import ProductsTab from '@/components/admin/ProductsTab';
-import SettingsTab from '@/components/admin/SettingsTab';
-import UsersTab from '@/components/admin/UsersTab';
-import OrdersTab from '@/components/admin/OrdersTab';
-import PagesTab from '@/components/admin/PagesTab';
-import { Menu, LogIn, ShieldCheck, AlertTriangle, Wrench } from 'lucide-react';
+import TabSkeleton from '@/components/admin/TabSkeleton';
+import AdminCommandPalette from '@/components/admin/AdminCommandPalette';
+import { AdminDataProvider, useAdminData } from '@/components/admin/AdminDataProvider';
+import { AdminFeedbackProvider, useAdminFeedback } from '@/components/admin/AdminFeedback';
+import type { AdminTabId } from '@/components/admin/types';
+import {
+  Menu,
+  LogIn,
+  ShieldCheck,
+  AlertTriangle,
+  Wrench,
+  Search,
+  RefreshCw,
+  MessageSquare,
+  ShoppingCart,
+} from 'lucide-react';
+
+// Code-split every workspace tab so initial /admin load stays lightweight and fast
+const DashboardTab = dynamic(() => import('@/components/admin/DashboardTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="dashboard" />,
+});
+const InquiriesTab = dynamic(() => import('@/components/admin/InquiriesTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="table" />,
+});
+const OrdersTab = dynamic(() => import('@/components/admin/OrdersTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="table" />,
+});
+const ProductsTab = dynamic(() => import('@/components/admin/ProductsTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="grid" />,
+});
+const SlideshowTab = dynamic(() => import('@/components/admin/SlideshowTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="grid" />,
+});
+const PagesTab = dynamic(() => import('@/components/admin/PagesTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="table" />,
+});
+const UsersTab = dynamic(() => import('@/components/admin/UsersTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="table" />,
+});
+const SettingsTab = dynamic(() => import('@/components/admin/SettingsTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="form" />,
+});
+
+const VALID_TABS: AdminTabId[] = [
+  'dashboard',
+  'orders',
+  'products',
+  'inquiries',
+  'slideshow',
+  'pages',
+  'users',
+  'settings',
+];
+
+const TAB_LABELS: Record<AdminTabId, string> = {
+  dashboard: 'Dashboard',
+  orders: 'Orders',
+  products: 'Products & Categories',
+  inquiries: 'Quote Inquiries',
+  slideshow: 'Slideshow CMS',
+  pages: 'CMS Pages',
+  users: 'Users & Roles',
+  settings: 'Platform Settings',
+};
+
+const STORAGE_TAB_KEY = 'rs_admin_active_tab';
+const STORAGE_COLLAPSE_KEY = 'rs_admin_sidebar_collapsed';
+
+function isValidTab(val: string | null): val is AdminTabId {
+  return val !== null && (VALID_TABS as string[]).includes(val);
+}
+
+function readInitialTab(): AdminTabId {
+  if (typeof window === 'undefined') return 'dashboard';
+  try {
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (isValidTab(param)) return param;
+    const saved = window.localStorage.getItem(STORAGE_TAB_KEY);
+    if (isValidTab(saved)) return saved;
+  } catch {
+    // Storage unavailable
+  }
+  return 'dashboard';
+}
+
+function readInitialCollapsed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(STORAGE_COLLAPSE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -62,14 +156,255 @@ class AdminErrorBoundary extends Component<
   }
 }
 
+interface AuthenticatedWorkspaceProps {
+  user: User;
+  handleLogout: () => Promise<void>;
+}
+
+/**
+ * Inner authenticated workspace consuming shared live data and toast feedback.
+ */
+function AuthenticatedWorkspace({ user, handleLogout }: AuthenticatedWorkspaceProps) {
+  const {
+    newInquiriesCount,
+    pendingOrdersCount,
+    refreshing,
+    refreshCoreData,
+    setIntent,
+  } = useAdminData();
+  const { success, error: showError } = useAdminFeedback();
+
+  const [activeTab, setActiveTabState] = useState<AdminTabId>(readInitialTab);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [boundaryKey, setBoundaryKey] = useState(0);
+
+  const navigateToTab = useCallback((nextTab: string) => {
+    const resolved: AdminTabId = isValidTab(nextTab) ? nextTab : 'dashboard';
+    setActiveTabState(resolved);
+    try {
+      window.localStorage.setItem(STORAGE_TAB_KEY, resolved);
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', resolved);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // History/storage may be restricted
+    }
+  }, []);
+
+  const toggleCollapsed = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(STORAGE_COLLAPSE_KEY, String(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  }, []);
+
+  // Global keyboard shortcut: Ctrl+K / Cmd+K opens quick jump palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleManualRefresh = async () => {
+    try {
+      await refreshCoreData();
+      success('Data synced with latest records.');
+    } catch {
+      showError('Could not refresh records. Please check your connection.');
+    }
+  };
+
+  const renderTabContent = () => {
+    switch (activeTab) {
+      case 'dashboard':
+        return <DashboardTab setActiveTab={navigateToTab} />;
+      case 'inquiries':
+        return <InquiriesTab setActiveTab={navigateToTab} />;
+      case 'orders':
+        return <OrdersTab />;
+      case 'slideshow':
+        return <SlideshowTab />;
+      case 'products':
+        return <ProductsTab />;
+      case 'settings':
+        return <SettingsTab />;
+      case 'users':
+        return <UsersTab />;
+      case 'pages':
+        return <PagesTab />;
+      default:
+        return (
+          <div className="bg-white p-12 text-center rounded-xl border border-slate-200 max-w-xl mx-auto mt-8">
+            <div className="w-12 h-12 bg-brand-blue/10 text-brand-blue rounded-full flex items-center justify-center mx-auto mb-4">
+              <Wrench className="w-6 h-6" />
+            </div>
+            <h2 className="font-display text-lg font-bold text-slate-900 mb-2">
+              Module Not Found
+            </h2>
+            <p className="text-sm text-slate-500">
+              Select a workspace section from the sidebar to continue.
+            </p>
+          </div>
+        );
+    }
+  };
+
+  return (
+    <div className="flex h-screen bg-slate-50 font-sans overflow-hidden print:overflow-visible print:h-auto print:bg-white">
+      <AdminSidebar
+        activeTab={activeTab}
+        setActiveTab={navigateToTab}
+        isOpen={sidebarOpen}
+        setIsOpen={setSidebarOpen}
+        collapsed={collapsed}
+        toggleCollapsed={toggleCollapsed}
+        handleLogout={handleLogout}
+        userEmail={user.email || ''}
+      />
+
+      <div className="flex-1 flex flex-col h-screen overflow-hidden min-w-0 print:overflow-visible print:h-auto">
+        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between gap-3 px-4 lg:px-6 shrink-0 print:hidden">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open sidebar"
+              className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100 shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="text-sm font-medium text-slate-500 flex items-center gap-2 min-w-0">
+              <span className="hidden sm:inline">Admin</span>
+              <span aria-hidden="true" className="hidden sm:inline text-slate-300">
+                /
+              </span>
+              <span className="font-display font-semibold text-slate-900 truncate">
+                {TAB_LABELS[activeTab]}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Quick Jump search trigger (Ctrl+K) */}
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-white hover:border-slate-300 text-xs text-slate-600 transition-colors"
+              aria-label="Quick search and jump"
+            >
+              <Search className="w-3.5 h-3.5 text-slate-400" />
+              <span className="hidden md:inline">Quick Jump</span>
+              <kbd className="hidden md:inline-block font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">
+                Ctrl K
+              </kbd>
+            </button>
+
+            {/* Quick alert buttons when new quotes or pending orders exist */}
+            {newInquiriesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIntent({ type: 'filter-inquiries', status: 'new' });
+                  navigateToTab('inquiries');
+                }}
+                title={`${newInquiriesCount} new quote inquiries`}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 text-brand-blue hover:bg-blue-100 text-xs font-semibold transition-colors"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span className="font-mono tabular-nums">{newInquiriesCount}</span>
+              </button>
+            )}
+
+            {pendingOrdersCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIntent({ type: 'filter-orders', status: 'pending' });
+                  navigateToTab('orders');
+                }}
+                title={`${pendingOrdersCount} pending orders`}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-semibold transition-colors"
+              >
+                <ShoppingCart className="w-3.5 h-3.5" />
+                <span className="font-mono tabular-nums">{pendingOrdersCount}</span>
+              </button>
+            )}
+
+            {/* Manual sync button */}
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={refreshing}
+              title="Sync latest data"
+              aria-label="Sync latest data"
+              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+
+            <div className="h-5 w-px bg-slate-200 hidden sm:block mx-1" />
+
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs font-medium text-slate-600 hidden xl:block max-w-[180px] truncate">
+                {user.email}
+              </span>
+              <div
+                className="w-8 h-8 rounded-full bg-brand-blue text-white flex items-center justify-center font-semibold text-xs shrink-0"
+                title={user.email || 'Admin'}
+              >
+                {(user.email || 'A').charAt(0).toUpperCase()}
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-x-hidden overflow-y-auto bg-slate-50 p-4 sm:p-6 lg:p-7 print:overflow-visible print:p-0 print:bg-white">
+          <div className="max-w-7xl mx-auto pb-14 print:pb-0 print:max-w-none">
+            <AdminErrorBoundary
+              key={`${activeTab}-${boundaryKey}`}
+              onReset={() => setBoundaryKey((k) => k + 1)}
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={activeTab}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.14, ease: 'easeOut' }}
+                >
+                  {renderTabContent()}
+                </motion.div>
+              </AnimatePresence>
+            </AdminErrorBoundary>
+          </div>
+        </main>
+      </div>
+
+      <AdminCommandPalette
+        isOpen={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={navigateToTab}
+      />
+    </div>
+  );
+}
+
 export default function AdminDashboard() {
   const [user, setUser] = useState<User | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
-
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [boundaryKey, setBoundaryKey] = useState(0);
 
   useEffect(() => {
     if (!auth) {
@@ -113,8 +448,9 @@ export default function AdminDashboard() {
 
   if (loadingUser) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 font-sans text-sm text-slate-500">
-        Loading workspace...
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 font-sans gap-3">
+        <div className="w-8 h-8 border-2 border-slate-200 border-t-brand-blue rounded-full animate-spin" />
+        <p className="text-sm text-slate-500">Loading admin workspace...</p>
       </div>
     );
   }
@@ -156,92 +492,11 @@ export default function AdminDashboard() {
     );
   }
 
-  const renderTabContent = () => {
-    switch (activeTab) {
-      case 'dashboard':
-        return <DashboardTab setActiveTab={setActiveTab} />;
-      case 'inquiries':
-        return <InquiriesTab />;
-      case 'orders':
-        return <OrdersTab />;
-      case 'slideshow':
-        return <SlideshowTab />;
-      case 'products':
-        return <ProductsTab />;
-      case 'settings':
-        return <SettingsTab />;
-      case 'users':
-        return <UsersTab />;
-      case 'pages':
-        return <PagesTab />;
-      default:
-        return (
-          <div className="bg-white p-12 text-center rounded-xl border border-slate-200 max-w-xl mx-auto mt-8">
-            <div className="w-12 h-12 bg-brand-blue/10 text-brand-blue rounded-full flex items-center justify-center mx-auto mb-4">
-              <Wrench className="w-6 h-6" />
-            </div>
-            <h2 className="font-display text-lg font-bold text-slate-900 mb-2">
-              Module Not Found
-            </h2>
-            <p className="text-sm text-slate-500">
-              Select a workspace section from the sidebar to continue.
-            </p>
-          </div>
-        );
-    }
-  };
-
   return (
-    <div className="flex h-screen bg-slate-50 font-sans overflow-hidden print:overflow-visible print:h-auto print:bg-white">
-      <AdminSidebar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        isOpen={sidebarOpen}
-        setIsOpen={setSidebarOpen}
-        handleLogout={handleLogout}
-        userEmail={user.email || ''}
-      />
-
-      <div className="flex-1 flex flex-col h-screen overflow-hidden print:overflow-visible print:h-auto">
-        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-4 lg:px-8 shrink-0 print:hidden">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Open sidebar"
-              className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="text-sm font-medium text-slate-500 flex items-center gap-2">
-              <span>Admin</span>
-              <span aria-hidden="true">/</span>
-              <span className="font-display font-semibold text-slate-900 capitalize">
-                {activeTab.replace('-', ' ')}
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-medium text-slate-600 hidden sm:block">
-              {user.email}
-            </span>
-            <div className="w-8 h-8 rounded-full bg-brand-blue text-white flex items-center justify-center font-semibold text-xs">
-              {(user.email || 'A').charAt(0).toUpperCase()}
-            </div>
-          </div>
-        </header>
-
-        <main className="flex-1 overflow-x-hidden overflow-y-auto bg-slate-50 p-4 sm:p-6 lg:p-8 print:overflow-visible print:p-0 print:bg-white">
-          <div className="max-w-7xl mx-auto pb-16 print:pb-0 print:max-w-none">
-            <AdminErrorBoundary
-              key={`${activeTab}-${boundaryKey}`}
-              onReset={() => setBoundaryKey((k) => k + 1)}
-            >
-              {renderTabContent()}
-            </AdminErrorBoundary>
-          </div>
-        </main>
-      </div>
-    </div>
+    <AdminFeedbackProvider>
+      <AdminDataProvider>
+        <AuthenticatedWorkspace user={user} handleLogout={handleLogout} />
+      </AdminDataProvider>
+    </AdminFeedbackProvider>
   );
 }

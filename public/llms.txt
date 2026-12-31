@@ -17,6 +17,7 @@
 - Request Custom B2B Quote: /request-quote
 - About Factory: /about
 - Direct Contact: /contact
+- Extended Product Specifications (AI / LLM Full Reference): /llms-full.txt
 
 ## 1. Team Sports Uniforms (/products/team-sports-uniforms)
 - American Football Uniforms (/products/team-sports-uniforms/american-football-uniforms)

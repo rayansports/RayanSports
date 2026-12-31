@@ -15,8 +15,19 @@ import {
 import { db } from '@/lib/firebase';
 import { HERO_IMAGES } from '@/lib/categories-data';
 import { handleFirestoreError, OperationType } from '@/app/admin/utils';
-import { GripVertical, Check, AlertCircle, X, Database } from 'lucide-react';
+import {
+  GripVertical,
+  Check,
+  Database,
+  Edit2,
+  Trash2,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
 import MediaUploader from './MediaUploader';
+import TabSkeleton from './TabSkeleton';
+import { useAdminFeedback } from './AdminFeedback';
+import { extractFriendlyError } from './types';
 
 interface SlideRecord {
   id: string;
@@ -54,24 +65,27 @@ const DEFAULT_SLIDES: SlideRecord[] = [
   },
 ];
 
-export default function SlideshowTab() {
-  const [slides, setSlides] = useState<SlideRecord[]>([]);
-  const [dataError, setDataError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [seeding, setSeeding] = useState(false);
+const EMPTY_FORM = {
+  image: '',
+  title: '',
+  subtitle: '',
+  buttonText: '',
+  buttonLink: '',
+  enabled: true,
+  order: 0,
+};
 
-  // Slideshow form states
+export default function SlideshowTab() {
+  const { success, error: showError, confirm } = useAdminFeedback();
+
+  const [slides, setSlides] = useState<SlideRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [seeding, setSeeding] = useState(false);
+  const [saving, setSaving] = useState(false);
+
   const [editingSlideId, setEditingSlideId] = useState<string | null>(null);
-  const [slideForm, setSlideForm] = useState({
-    image: '',
-    title: '',
-    subtitle: '',
-    buttonText: '',
-    buttonLink: '',
-    enabled: true,
-    order: 0,
-  });
+  const [slideForm, setSlideForm] = useState(EMPTY_FORM);
 
   const [draggedSlideIndex, setDraggedSlideIndex] = useState<number | null>(null);
   const [dragOverSlideIndex, setDragOverSlideIndex] = useState<number | null>(null);
@@ -81,33 +95,35 @@ export default function SlideshowTab() {
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        const data = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<SlideRecord, 'id'>),
-        }));
-        setSlides(data);
+        setSlides(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<SlideRecord, 'id'>),
+          }))
+        );
         setDataError(null);
+        setLoading(false);
       },
-      (error) => {
+      (err) => {
         try {
-          handleFirestoreError(error, OperationType.LIST, 'slideshow');
-        } catch (err) {
-          setDataError(err instanceof Error ? err.message : 'Unable to load slides.');
+          handleFirestoreError(err, OperationType.LIST, 'slideshow');
+        } catch (wrapped) {
+          setDataError(extractFriendlyError(wrapped, 'Unable to load slides.'));
         }
+        setLoading(false);
       }
     );
     return () => unsubscribe();
   }, []);
 
-  const showNotice = (type: 'success' | 'error', message: string) => {
-    setNotice({ type, message });
-    setTimeout(() => {
-      setNotice((curr) => (curr?.message === message ? null : curr));
-    }, 4000);
+  const resetForm = () => {
+    setEditingSlideId(null);
+    setSlideForm({ ...EMPTY_FORM, order: slides.length });
   };
 
   const saveSlide = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
     try {
       const id = editingSlideId || `slide-${Date.now()}`;
       await setDoc(doc(db, 'slideshow', id), {
@@ -119,28 +135,32 @@ export default function SlideshowTab() {
         enabled: slideForm.enabled,
         order: Number(slideForm.order) || 0,
       });
-      showNotice(
-        'success',
-        editingSlideId ? 'Slide updated.' : 'New slide published.'
-      );
-      setEditingSlideId(null);
-      setSlideForm({
-        image: '',
-        title: '',
-        subtitle: '',
-        buttonText: '',
-        buttonLink: '',
-        enabled: true,
-        order: slides.length,
-      });
-    } catch (error) {
+      success(editingSlideId ? 'Slide updated.' : 'New slide published.');
+      resetForm();
+    } catch (err) {
       try {
-        handleFirestoreError(error, OperationType.WRITE, 'slideshow');
-      } catch (err) {
-        showNotice(
-          'error',
-          err instanceof Error ? err.message : 'Failed to save slide.'
-        );
+        handleFirestoreError(err, OperationType.WRITE, 'slideshow');
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to save slide.'));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleSlideEnabled = async (slide: SlideRecord) => {
+    try {
+      await updateDoc(doc(db, 'slideshow', slide.id), { enabled: !slide.enabled });
+      success(
+        !slide.enabled
+          ? `Slide "${slide.title}" enabled on homepage.`
+          : `Slide "${slide.title}" hidden from homepage.`
+      );
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `slideshow/${slide.id}`);
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to update slide visibility.'));
       }
     }
   };
@@ -159,48 +179,37 @@ export default function SlideshowTab() {
           order: slide.order,
         });
       }
-      showNotice('success', 'Seeded default RayanSports hero slides.');
-    } catch (error) {
+      success('Default RayanSports hero slides added.');
+    } catch (err) {
       try {
-        handleFirestoreError(error, OperationType.WRITE, 'slideshow');
-      } catch (err) {
-        showNotice(
-          'error',
-          err instanceof Error ? err.message : 'Failed to seed slides.'
-        );
+        handleFirestoreError(err, OperationType.WRITE, 'slideshow');
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to seed slides.'));
       }
     } finally {
       setSeeding(false);
     }
   };
 
-  const deleteSlide = async (id: string) => {
+  const handleDeleteSlide = async (slide: SlideRecord) => {
+    const ok = await confirm({
+      title: 'Delete Slide?',
+      description: `Remove "${slide.title}" from the homepage slideshow?`,
+      confirmLabel: 'Delete Slide',
+      destructive: true,
+    });
+    if (!ok) return;
+
     try {
-      await deleteDoc(doc(db, 'slideshow', id));
-      setConfirmDeleteId(null);
-      showNotice('success', 'Slide deleted.');
-    } catch (error) {
+      await deleteDoc(doc(db, 'slideshow', slide.id));
+      if (editingSlideId === slide.id) resetForm();
+      success('Slide deleted.');
+    } catch (err) {
       try {
-        handleFirestoreError(error, OperationType.DELETE, `slideshow/${id}`);
-      } catch (err) {
-        showNotice(
-          'error',
-          err instanceof Error ? err.message : 'Failed to delete slide.'
-        );
+        handleFirestoreError(err, OperationType.DELETE, `slideshow/${slide.id}`);
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to delete slide.'));
       }
-    }
-  };
-
-  const handleSlideDragStart = (e: React.DragEvent, index: number) => {
-    setDraggedSlideIndex(index);
-    e.dataTransfer.effectAllowed = 'move';
-  };
-
-  const handleSlideDragOver = (e: React.DragEvent, index: number) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    if (dragOverSlideIndex !== index) {
-      setDragOverSlideIndex(index);
     }
   };
 
@@ -215,7 +224,6 @@ export default function SlideshowTab() {
     const nextSlides = [...slides];
     const [item] = nextSlides.splice(draggedSlideIndex, 1);
     nextSlides.splice(index, 0, item);
-
     setSlides(nextSlides);
 
     try {
@@ -224,25 +232,17 @@ export default function SlideshowTab() {
           updateDoc(doc(db, 'slideshow', slide.id), { order: i })
         )
       );
-      showNotice('success', 'Slide order updated.');
-    } catch (error) {
+      success('Slide order saved.');
+    } catch (err) {
       try {
-        handleFirestoreError(error, OperationType.WRITE, 'slideshow');
-      } catch (err) {
-        showNotice(
-          'error',
-          err instanceof Error ? err.message : 'Failed to reorder slides.'
-        );
+        handleFirestoreError(err, OperationType.WRITE, 'slideshow');
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Failed to reorder slides.'));
       }
+    } finally {
+      setDraggedSlideIndex(null);
+      setDragOverSlideIndex(null);
     }
-
-    setDraggedSlideIndex(null);
-    setDragOverSlideIndex(null);
-  };
-
-  const handleSlideDragEnd = () => {
-    setDraggedSlideIndex(null);
-    setDragOverSlideIndex(null);
   };
 
   const editSlide = (slide: SlideRecord) => {
@@ -258,140 +258,106 @@ export default function SlideshowTab() {
     });
   };
 
+  if (loading) {
+    return <TabSkeleton variant="grid" />;
+  }
+
   return (
-    <div className="space-y-6 animate-in fade-in duration-500">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div className="space-y-5">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
-          <h2 className="text-xl font-black uppercase tracking-widest text-slate-900 leading-none">
+          <h2 className="font-display text-lg font-bold text-slate-900">
             Homepage Slideshow
           </h2>
-          <p className="text-xs font-bold text-slate-500 mt-1 uppercase tracking-widest">
-            Manage hero banners and drag to reorder slides
+          <p className="text-xs text-slate-500 mt-0.5">
+            Manage hero banners, toggle visibility, and drag cards to reorder
           </p>
         </div>
         <button
           type="button"
           disabled={seeding}
           onClick={seedDefaultSlides}
-          className="bg-slate-900 text-white px-4 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest hover:bg-slate-800 transition shadow-sm flex items-center gap-2 disabled:opacity-60"
+          className="bg-slate-900 text-white px-4 py-2 rounded-lg text-xs font-semibold hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60"
         >
           <Database className="w-3.5 h-3.5" />
-          {seeding ? 'Seeding...' : 'Seed Default Slides'}
+          <span>{seeding ? 'Seeding...' : 'Seed Default Slides'}</span>
         </button>
       </div>
 
-      {notice && (
-        <div
-          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-bold ${
-            notice.type === 'error'
-              ? 'bg-red-50 border-red-200 text-red-700'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {notice.type === 'error' ? (
-              <AlertCircle className="w-4 h-4 shrink-0" />
-            ) : (
-              <Check className="w-4 h-4 shrink-0" />
-            )}
-            <span>{notice.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="p-1 rounded hover:bg-black/5"
-          >
-            <X className="w-4 h-4" />
-          </button>
+      {dataError && (
+        <div className="p-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl">
+          {dataError}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-1 border border-slate-200 bg-white rounded-2xl shadow-sm p-6 lg:p-8 max-h-[calc(100vh-8rem)] overflow-y-auto sticky top-6">
-          <h3 className="text-sm font-black uppercase tracking-widest text-slate-900 border-b border-slate-100 pb-4 mb-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-1 border border-slate-200 bg-white rounded-xl p-5 h-min lg:sticky lg:top-6">
+          <h3 className="font-display text-sm font-bold text-slate-900 border-b border-slate-100 pb-3 mb-4">
             {editingSlideId ? 'Edit Slide' : 'Add New Slide'}
           </h3>
 
-          {dataError && (
-            <div className="mb-6 p-4 text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl text-left shadow-sm">
-              <strong className="font-bold uppercase tracking-widest text-[10px] block mb-1">
-                Error Loading Data
-              </strong>
-              {dataError}
-            </div>
-          )}
-
-          <form onSubmit={saveSlide} className="space-y-5">
+          <form onSubmit={saveSlide} className="space-y-4">
             <div>
-              <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                Image Path or URL
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                Image Path or URL *
               </label>
-              <div className="flex gap-4">
-                <div className="flex-1">
-                  <input
-                    required
-                    type="text"
-                    value={slideForm.image}
-                    onChange={(e) =>
-                      setSlideForm({ ...slideForm, image: e.target.value })
-                    }
-                    className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all mb-3"
-                    placeholder="/images/hero-team-sportswear.jpg or https://..."
-                  />
-                  <MediaUploader
-                    accept="image/*"
-                    label="Upload Image"
-                    onUploadSuccess={(url) =>
-                      setSlideForm({ ...slideForm, image: url })
-                    }
+              <input
+                required
+                type="text"
+                value={slideForm.image}
+                onChange={(e) => setSlideForm({ ...slideForm, image: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm mb-2.5 focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
+                placeholder="/images/hero-team-sportswear.jpg"
+              />
+              <MediaUploader
+                accept="image/*"
+                label="Upload Image"
+                onUploadSuccess={(url) => setSlideForm({ ...slideForm, image: url })}
+              />
+              {slideForm.image && (
+                <div className="mt-2.5 aspect-[16/9] rounded-lg border border-slate-200 overflow-hidden bg-slate-50">
+                  <img
+                    src={slideForm.image}
+                    alt="Slide preview"
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
                   />
                 </div>
-                {slideForm.image && (
-                  <div className="w-24 h-24 rounded-lg border border-slate-200 overflow-hidden flex-shrink-0 bg-slate-50">
-                    <img
-                      src={slideForm.image}
-                      alt="Preview"
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  </div>
-                )}
-              </div>
+              )}
             </div>
+
             <div>
-              <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                Title
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                Headline *
               </label>
               <input
                 required
                 type="text"
                 value={slideForm.title}
-                onChange={(e) =>
-                  setSlideForm({ ...slideForm, title: e.target.value })
-                }
-                className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all"
+                onChange={(e) => setSlideForm({ ...slideForm, title: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
                 placeholder="Premium Custom Sportswear"
               />
             </div>
+
             <div>
-              <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                Subtitle
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                Subtitle *
               </label>
               <textarea
                 required
                 value={slideForm.subtitle}
-                onChange={(e) =>
-                  setSlideForm({ ...slideForm, subtitle: e.target.value })
-                }
-                className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all"
+                onChange={(e) => setSlideForm({ ...slideForm, subtitle: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
                 rows={2}
                 placeholder="Direct Sialkot B2B manufacturing..."
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                  Button Text
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Button Text *
                 </label>
                 <input
                   required
@@ -400,13 +366,13 @@ export default function SlideshowTab() {
                   onChange={(e) =>
                     setSlideForm({ ...slideForm, buttonText: e.target.value })
                   }
-                  className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all"
+                  className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
                   placeholder="View Catalog"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                  Button Link
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Button Link *
                 </label>
                 <input
                   required
@@ -415,73 +381,63 @@ export default function SlideshowTab() {
                   onChange={(e) =>
                     setSlideForm({ ...slideForm, buttonLink: e.target.value })
                   }
-                  className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all"
+                  className="w-full border border-slate-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
                   placeholder="/products"
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4 items-center pt-2">
+
+            <div className="grid grid-cols-2 gap-3 items-center pt-1">
               <div>
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-                  Order
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Display Order
                 </label>
                 <input
                   required
                   type="number"
                   value={slideForm.order}
                   onChange={(e) =>
-                    setSlideForm({
-                      ...slideForm,
-                      order: Number(e.target.value),
-                    })
+                    setSlideForm({ ...slideForm, order: Number(e.target.value) })
                   }
-                  className="w-full border border-slate-300 rounded-lg p-3 text-sm focus:ring-2 focus:ring-brand-blue focus:border-brand-blue outline-none transition-all"
+                  className="w-full border border-slate-300 rounded-lg p-2.5 text-sm font-mono tabular-nums focus:ring-2 focus:ring-brand-blue/30 focus:border-brand-blue outline-none"
                 />
               </div>
-              <div className="flex items-center space-x-3 pt-5">
-                <span className="text-[10px] font-black uppercase tracking-widest text-slate-900">
-                  Enabled
-                </span>
+              <div className="flex items-center justify-between pt-5 px-2">
+                <span className="text-xs font-medium text-slate-700">Enabled</span>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={slideForm.enabled}
                   onClick={() =>
                     setSlideForm({ ...slideForm, enabled: !slideForm.enabled })
                   }
-                  className={`flex items-center justify-center p-1 rounded-full transition-colors w-12 h-6 ${
+                  className={`relative w-11 h-6 rounded-full transition-colors ${
                     slideForm.enabled ? 'bg-brand-blue' : 'bg-slate-300'
                   }`}
                 >
-                  <div
-                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                      slideForm.enabled ? 'translate-x-3' : '-translate-x-3'
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white transition-transform transform ${
+                      slideForm.enabled ? 'translate-x-6' : 'translate-x-1'
                     }`}
                   />
                 </button>
               </div>
             </div>
-            <div className="pt-6 flex gap-3">
+
+            <div className="pt-3 flex gap-2">
               <button
                 type="submit"
-                className="flex-1 bg-brand-blue text-white font-black uppercase tracking-widest text-xs py-3 rounded-lg hover:bg-blue-700 transition-colors shadow-sm"
+                disabled={saving}
+                className="flex-1 bg-brand-blue text-white font-semibold text-xs py-2.5 rounded-lg hover:bg-blue-700 transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
               >
-                Save Slide
+                <Check className="w-3.5 h-3.5" />
+                <span>{saving ? 'Saving...' : editingSlideId ? 'Update Slide' : 'Save Slide'}</span>
               </button>
               {editingSlideId && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditingSlideId(null);
-                    setSlideForm({
-                      image: '',
-                      title: '',
-                      subtitle: '',
-                      buttonText: '',
-                      buttonLink: '',
-                      enabled: true,
-                      order: 0,
-                    });
-                  }}
-                  className="bg-slate-100 text-slate-700 font-black uppercase tracking-widest text-xs py-3 px-6 rounded-lg hover:bg-slate-200 transition-colors"
+                  onClick={resetForm}
+                  className="bg-slate-100 text-slate-700 font-semibold text-xs py-2.5 px-4 rounded-lg hover:bg-slate-200 transition-colors"
                 >
                   Cancel
                 </button>
@@ -490,17 +446,17 @@ export default function SlideshowTab() {
           </form>
         </div>
 
-        <div className="lg:col-span-2 space-y-4">
+        <div className="lg:col-span-2 space-y-3">
           {slides.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500 font-medium shadow-sm">
+            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500">
               <p className="mb-4">
-                No slides in the database yet. The storefront displays built-in RayanSports hero slides until you add or seed custom slides.
+                No custom slides saved yet. Your website currently displays the built-in RayanSports hero slides.
               </p>
               <button
                 type="button"
                 disabled={seeding}
                 onClick={seedDefaultSlides}
-                className="bg-slate-900 text-white px-5 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest hover:bg-slate-800 transition"
+                className="bg-slate-900 text-white px-4 py-2 rounded-lg text-xs font-semibold hover:bg-slate-800 transition-colors"
               >
                 {seeding ? 'Seeding...' : 'Seed Default Slides'}
               </button>
@@ -509,89 +465,113 @@ export default function SlideshowTab() {
             slides.map((slide, idx) => (
               <div
                 key={slide.id}
-                className={`bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row gap-4 items-center shadow-sm relative overflow-hidden transition-all hover:border-brand-blue/30 group pl-10 ${
-                  dragOverSlideIndex === idx
-                    ? 'border-brand-blue border-2 border-dashed bg-blue-50/50 scale-[1.01]'
-                    : ''
-                } ${draggedSlideIndex === idx ? 'opacity-50 scale-[0.98]' : ''}`}
                 draggable
-                onDragStart={(e) => handleSlideDragStart(e, idx)}
-                onDragOver={(e) => handleSlideDragOver(e, idx)}
+                onDragStart={(e) => {
+                  setDraggedSlideIndex(idx);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (dragOverSlideIndex !== idx) setDragOverSlideIndex(idx);
+                }}
                 onDrop={(e) => handleSlideDrop(e, idx)}
-                onDragEnd={handleSlideDragEnd}
+                onDragEnd={() => {
+                  setDraggedSlideIndex(null);
+                  setDragOverSlideIndex(null);
+                }}
+                className={`bg-white border rounded-xl p-4 flex flex-col sm:flex-row gap-4 items-center relative pl-10 transition-colors ${
+                  dragOverSlideIndex === idx
+                    ? 'border-brand-blue border-dashed bg-blue-50/40'
+                    : 'border-slate-200 hover:border-brand-blue/30'
+                } ${draggedSlideIndex === idx ? 'opacity-60' : ''}`}
               >
-                <div className="absolute left-0 top-0 bottom-0 w-8 flex items-center justify-center cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-500 hover:bg-slate-50 border-r border-slate-100 transition-colors">
+                <div
+                  title="Drag to reorder"
+                  className="absolute left-0 top-0 bottom-0 w-8 flex items-center justify-center cursor-grab active:cursor-grabbing text-slate-300 hover:text-slate-600 border-r border-slate-100"
+                >
                   <GripVertical className="w-4 h-4" />
                 </div>
-                <div className="w-full sm:w-48 h-32 bg-slate-100 flex-shrink-0 relative rounded-lg border border-slate-200 overflow-hidden">
+
+                <div className="w-full sm:w-44 h-28 bg-slate-100 shrink-0 relative rounded-lg border border-slate-200 overflow-hidden">
                   <img
                     src={slide.image}
                     alt={slide.title}
-                    className="object-cover w-full h-full transform group-hover:scale-105 transition-transform duration-500"
+                    className="object-cover w-full h-full"
                     draggable={false}
                     referrerPolicy="no-referrer"
                   />
                   {!slide.enabled && (
-                    <div className="absolute inset-0 bg-black/60 flex items-center justify-center text-white text-[10px] font-black tracking-widest">
-                      DISABLED
+                    <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center text-white text-xs font-semibold">
+                      Hidden
                     </div>
                   )}
                 </div>
-                <div className="flex-1 min-w-0 w-full text-center sm:text-left">
-                  <div className="text-[10px] font-black text-brand-blue mb-1.5 uppercase tracking-widest bg-blue-50 inline-block px-2 py-0.5 rounded">
-                    Order: {slide.order}
+
+                <div className="flex-1 min-w-0 w-full">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="font-mono tabular-nums text-[11px] font-semibold text-brand-blue bg-blue-50 px-2 py-0.5 rounded">
+                      #{slide.order + 1}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
+                        slide.enabled
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {slide.enabled ? 'Visible' : 'Hidden'}
+                    </span>
                   </div>
-                  <h3 className="font-bold text-base text-slate-900 truncate mb-1">
+                  <h3 className="font-display font-bold text-sm text-slate-900 truncate">
                     {slide.title}
                   </h3>
-                  <p className="text-sm text-slate-500 line-clamp-2">
+                  <p className="text-xs text-slate-500 line-clamp-2 mt-0.5">
                     {slide.subtitle}
                   </p>
-                  <div className="mt-3 flex flex-wrap justify-center sm:justify-start gap-4 text-xs font-medium text-slate-400">
+                  <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-500">
                     <span>
-                      Button:{' '}
-                      <strong className="text-slate-700">{slide.buttonText}</strong>
+                      Button: <strong className="text-slate-700">{slide.buttonText}</strong>
                     </span>
                     <span>
-                      Link:{' '}
-                      <strong className="text-slate-700">{slide.buttonLink}</strong>
+                      Link: <strong className="font-mono text-slate-700">{slide.buttonLink}</strong>
                     </span>
                   </div>
                 </div>
-                <div className="flex sm:flex-col gap-2 w-full sm:w-auto mt-4 sm:mt-0 pt-4 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+
+                <div className="flex sm:flex-col gap-1.5 w-full sm:w-auto shrink-0">
                   <button
                     type="button"
                     onClick={() => editSlide(slide)}
-                    className="flex-1 sm:flex-none text-[10px] font-black text-slate-600 bg-slate-100 hover:bg-slate-200 hover:text-slate-900 px-4 py-2 rounded-lg uppercase tracking-widest transition-colors"
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg"
                   >
-                    Edit
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>Edit</span>
                   </button>
-                  {confirmDeleteId === slide.id ? (
-                    <div className="flex gap-1">
-                      <button
-                        type="button"
-                        onClick={() => deleteSlide(slide.id)}
-                        className="text-[10px] font-black text-white bg-red-600 hover:bg-red-700 px-3 py-2 rounded-lg uppercase tracking-widest"
-                      >
-                        Confirm
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="text-[10px] font-black text-slate-600 bg-slate-100 px-2.5 py-2 rounded-lg uppercase tracking-widest"
-                      >
-                        No
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(slide.id)}
-                      className="flex-1 sm:flex-none text-[10px] font-black text-red-600 bg-red-50 hover:bg-red-100 hover:text-red-700 px-4 py-2 rounded-lg uppercase tracking-widest transition-colors"
-                    >
-                      Delete
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => toggleSlideEnabled(slide)}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 px-3 py-1.5 rounded-lg"
+                  >
+                    {slide.enabled ? (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Hide</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Show</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSlide(slide)}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
                 </div>
               </div>
             ))

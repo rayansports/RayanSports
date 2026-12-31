@@ -1,17 +1,12 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
-  collection,
-  query,
-  onSnapshot,
   doc,
   setDoc,
   updateDoc,
   deleteDoc,
-  orderBy,
   serverTimestamp,
-  limit,
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { handleFirestoreError, OperationType, exportToCSV } from '@/app/admin/utils';
@@ -22,312 +17,447 @@ import {
   Search,
   X,
   FileText,
-  ChevronDown,
   Download,
   Plus,
+  MessageCircle,
+  Copy,
+  Printer,
+  Check,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { useAdminData } from './AdminDataProvider';
+import { useAdminFeedback } from './AdminFeedback';
+import TabSkeleton from './TabSkeleton';
+import {
+  type OrderItemLine,
+  type OrderRecord,
+  type OrderStatus,
+  buildWhatsAppUrl,
+  copyTextSafe,
+  extractFriendlyError,
+  toDateSafe,
+} from './types';
 
-interface OrderItemLine {
-  name: string;
-  quantity: number;
-  price: number;
-}
+const STATUS_OPTIONS: { value: 'all' | OrderStatus; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'processing', label: 'Processing' },
+  { value: 'shipped', label: 'Shipped' },
+  { value: 'delivered', label: 'Delivered' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
 
-interface OrderRecord {
-  id: string;
-  orderNumber: string;
-  customerName: string;
-  customerEmail: string;
-  customerPhone?: string;
-  shippingAddress?: string;
-  trackingNumber?: string;
-  items: OrderItemLine[];
-  totalAmount: number;
-  status: 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
-  createdAt?: { toDate?: () => Date };
+const EMPTY_LINE: OrderItemLine = { name: '', quantity: 10, price: 25 };
+
+function generateOrderNumber(): string {
+  return `RS-${Math.floor(1000 + Math.random() * 9000)}`;
 }
 
 export default function OrdersTab() {
-  const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    orders,
+    loadingOrders,
+    ordersError,
+    intent,
+    setIntent,
+  } = useAdminData();
+  const { success, error: showError, confirm } = useAdminFeedback();
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [trackingDraft, setTrackingDraft] = useState('');
+  const [savingOrder, setSavingOrder] = useState(false);
 
-  // Create order modal state
+  // Create order modal state (supports multiple line items + inquiry prefill)
   const [isNewOrderOpen, setIsNewOrderOpen] = useState(false);
+  const [sourceInquiryId, setSourceInquiryId] = useState<string | null>(null);
   const [newOrderForm, setNewOrderForm] = useState({
     orderNumber: '',
     customerName: '',
     customerEmail: '',
     customerPhone: '',
     shippingAddress: '',
-    itemName: '',
-    itemQuantity: 10,
-    itemPrice: 25,
   });
+  const [lineItems, setLineItems] = useState<OrderItemLine[]>([{ ...EMPTY_LINE }]);
 
+  const selectedOrder = useMemo(
+    () => orders.find((o) => o.id === selectedOrderId) || null,
+    [orders, selectedOrderId]
+  );
+
+  // Consume cross-tab intents (from Dashboard, Command Palette, or Inquiries Convert button)
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setDropdownOpen(false);
-      }
+    if (!intent) return;
+    if (intent.type === 'new-order') {
+      const draft = intent.draft;
+      Promise.resolve().then(() => {
+        setNewOrderForm({
+          orderNumber: generateOrderNumber(),
+          customerName: draft?.customerName || '',
+          customerEmail: draft?.customerEmail || '',
+          customerPhone: draft?.customerPhone || '',
+          shippingAddress: draft?.shippingAddress || '',
+        });
+        setLineItems([
+          {
+            name: draft?.itemName || '',
+            quantity: draft?.itemQuantity || 10,
+            price: 25,
+          },
+        ]);
+        setSourceInquiryId(draft?.sourceInquiryId || null);
+        setIsNewOrderOpen(true);
+        setIntent(null);
+      });
+    } else if (intent.type === 'focus-order') {
+      const targetId = intent.id;
+      const targetOrder = orders.find((o) => o.id === targetId);
+      Promise.resolve().then(() => {
+        setSelectedOrderId(targetId);
+        setTrackingDraft(targetOrder?.trackingNumber || '');
+        setStatusFilter('all');
+        setIntent(null);
+      });
+    } else if (intent.type === 'filter-orders') {
+      const nextStatus = intent.status;
+      Promise.resolve().then(() => {
+        setStatusFilter(nextStatus);
+        setIntent(null);
+      });
     }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [intent, orders, setIntent]);
 
+  // Escape closes create modal or detail panel
   useEffect(() => {
-    if (!db) return;
-    const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(100));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        setOrders(
-          snapshot.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<OrderRecord, 'id'>),
-          }))
-        );
-        setLoading(false);
-      },
-      (error) => {
-        try {
-          handleFirestoreError(error, OperationType.LIST, 'orders');
-        } catch {
-          // Logged via handleFirestoreError
-        }
-        setLoading(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isNewOrderOpen) setIsNewOrderOpen(false);
+        else if (selectedOrderId) setSelectedOrderId(null);
       }
-    );
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isNewOrderOpen, selectedOrderId]);
 
-    return () => unsubscribe();
-  }, []);
+  const openNewOrderForm = () => {
+    setNewOrderForm({
+      orderNumber: generateOrderNumber(),
+      customerName: '',
+      customerEmail: '',
+      customerPhone: '',
+      shippingAddress: '',
+    });
+    setLineItems([{ ...EMPTY_LINE }]);
+    setSourceInquiryId(null);
+    setIsNewOrderOpen(true);
+  };
 
   const selectOrder = (order: OrderRecord) => {
-    setSelectedOrder(order);
+    setSelectedOrderId(order.id);
     setTrackingDraft(order.trackingNumber || '');
-    setConfirmDeleteId(null);
   };
+
+  const orderTotalPreview = useMemo(
+    () =>
+      lineItems.reduce(
+        (sum, line) => sum + Math.max(0, Number(line.quantity) || 0) * Math.max(0, Number(line.price) || 0),
+        0
+      ),
+    [lineItems]
+  );
 
   const createOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanItems = lineItems
+      .map((line) => ({
+        name: line.name.trim(),
+        quantity: Math.max(1, Number(line.quantity) || 1),
+        price: Math.max(0, Number(line.price) || 0),
+      }))
+      .filter((line) => line.name.length > 0);
+
+    if (!cleanItems.length) {
+      showError('Add at least one product line item with a name.');
+      return;
+    }
+
+    setSavingOrder(true);
     try {
       const id = `ord-${Date.now()}`;
-      const qty = Math.max(1, Number(newOrderForm.itemQuantity) || 1);
-      const unitPrice = Math.max(0, Number(newOrderForm.itemPrice) || 0);
-      const totalAmount = qty * unitPrice;
+      const totalAmount = cleanItems.reduce((sum, i) => sum + i.quantity * i.price, 0);
 
       await setDoc(doc(db, 'orders', id), {
-        orderNumber: newOrderForm.orderNumber.trim(),
+        orderNumber: newOrderForm.orderNumber.trim() || generateOrderNumber(),
         customerName: newOrderForm.customerName.trim(),
         customerEmail: newOrderForm.customerEmail.trim(),
         customerPhone: newOrderForm.customerPhone.trim(),
         shippingAddress: newOrderForm.shippingAddress.trim(),
-        items: [{ name: newOrderForm.itemName.trim(), quantity: qty, price: unitPrice }],
+        items: cleanItems,
         totalAmount,
         status: 'pending',
         createdAt: serverTimestamp(),
       });
 
+      // Automatically mark linked inquiry as contacted when converting to an order
+      if (sourceInquiryId) {
+        try {
+          await updateDoc(doc(db, 'inquiries', sourceInquiryId), { status: 'contacted' });
+        } catch {
+          // Non-fatal: order already saved
+        }
+      }
+
       setIsNewOrderOpen(false);
-      setNewOrderForm({
-        orderNumber: `RS-${Math.floor(1000 + Math.random() * 9000)}`,
-        customerName: '',
-        customerEmail: '',
-        customerPhone: '',
-        shippingAddress: '',
-        itemName: '',
-        itemQuantity: 10,
-        itemPrice: 25,
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, 'orders');
+      setSourceInquiryId(null);
+      setSelectedOrderId(id);
+      setTrackingDraft('');
+      success(`Order ${newOrderForm.orderNumber.trim()} created ($${totalAmount.toFixed(2)}).`);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.CREATE, 'orders');
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Could not create order.'));
+      }
+    } finally {
+      setSavingOrder(false);
     }
   };
 
   const updateOrderFields = async (
     id: string,
-    updates: Partial<Pick<OrderRecord, 'status' | 'trackingNumber'>>
+    updates: Partial<Pick<OrderRecord, 'status' | 'trackingNumber'>>,
+    message: string
   ) => {
     try {
       await updateDoc(doc(db, 'orders', id), {
         ...updates,
         updatedAt: serverTimestamp(),
       });
-      if (selectedOrder && selectedOrder.id === id) {
-        setSelectedOrder({ ...selectedOrder, ...updates });
+      success(message);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${id}`);
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Unable to update order.'));
       }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `orders/${id}`);
     }
   };
 
-  const deleteOrder = async (id: string) => {
+  const handleDeleteOrder = async (order: OrderRecord) => {
+    const ok = await confirm({
+      title: 'Delete Order?',
+      description: `Permanently delete order ${order.orderNumber || order.id} for "${order.customerName}"? This cannot be undone.`,
+      confirmLabel: 'Delete Order',
+      destructive: true,
+    });
+    if (!ok) return;
+
     try {
-      if (selectedOrder && selectedOrder.id === id) setSelectedOrder(null);
-      await deleteDoc(doc(db, 'orders', id));
-      setConfirmDeleteId(null);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `orders/${id}`);
+      if (selectedOrderId === order.id) setSelectedOrderId(null);
+      await deleteDoc(doc(db, 'orders', order.id));
+      success(`Order ${order.orderNumber} deleted.`);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `orders/${order.id}`);
+      } catch (wrapped) {
+        showError(extractFriendlyError(wrapped, 'Unable to delete order.'));
+      }
     }
   };
 
-  const filteredOrders = orders.filter((order) => {
-    if (statusFilter !== 'all' && order.status !== statusFilter) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
+  const statusCounts = useMemo(() => {
+    const map: Record<string, number> = {
+      all: orders.length,
+      pending: 0,
+      processing: 0,
+      shipped: 0,
+      delivered: 0,
+      cancelled: 0,
+    };
+    orders.forEach((o) => {
+      if (map[o.status] !== undefined) map[o.status] += 1;
+    });
+    return map;
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return orders.filter((order) => {
+      if (statusFilter !== 'all' && order.status !== statusFilter) return false;
+      if (!q) return true;
       return (
         (order.orderNumber || '').toLowerCase().includes(q) ||
         (order.customerName || '').toLowerCase().includes(q) ||
-        (order.customerEmail || '').toLowerCase().includes(q)
+        (order.customerEmail || '').toLowerCase().includes(q) ||
+        (order.customerPhone || '').toLowerCase().includes(q) ||
+        (order.trackingNumber || '').toLowerCase().includes(q) ||
+        (order.items || []).some((item) => (item.name || '').toLowerCase().includes(q))
       );
-    }
-    return true;
-  });
+    });
+  }, [orders, statusFilter, searchQuery]);
 
-  const getStatusLabelStyle = (status: string) => {
+  const getStatusBadgeStyle = (status: string) => {
     switch (status) {
       case 'pending':
-        return 'text-amber-700';
+        return 'bg-amber-50 text-amber-700';
       case 'processing':
-        return 'text-brand-blue';
+        return 'bg-blue-50 text-brand-blue';
       case 'shipped':
-        return 'text-indigo-700';
+        return 'bg-indigo-50 text-indigo-700';
       case 'delivered':
-        return 'text-emerald-700';
+        return 'bg-emerald-50 text-emerald-700';
       case 'cancelled':
-        return 'text-red-600';
+        return 'bg-red-50 text-red-700';
       default:
-        return 'text-slate-600';
+        return 'bg-slate-100 text-slate-600';
     }
   };
 
+  const handleExport = () => {
+    if (!filteredOrders.length) {
+      showError('No orders match your current filter to export.');
+      return;
+    }
+    const exportData = filteredOrders.map((o) => {
+      const dateObj = toDateSafe(o.createdAt);
+      return {
+        OrderID: o.orderNumber || o.id,
+        Customer: o.customerName,
+        Email: o.customerEmail,
+        Phone: o.customerPhone || '',
+        Status: o.status,
+        Tracking: o.trackingNumber || '',
+        Items: (o.items || []).map((i) => `${i.quantity}x ${i.name}`).join('; '),
+        Total: o.totalAmount,
+        Date: dateObj ? format(dateObj, 'yyyy-MM-dd HH:mm:ss') : '',
+      };
+    });
+    exportToCSV(exportData, `rayansports-orders-${format(new Date(), 'yyyy-MM-dd')}.csv`);
+    success(`Exported ${exportData.length} orders to CSV.`);
+  };
+
+  if (loadingOrders) {
+    return <TabSkeleton variant="table" />;
+  }
+
+  if (ordersError) {
+    return (
+      <div className="p-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl">
+        <strong className="font-semibold block mb-1">Unable to Load Orders</strong>
+        {ordersError}
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-5 rounded-xl border border-slate-200">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">Order Management</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Track manufacturing purchase orders and dispatch milestones
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-2.5 w-full md:w-auto">
-          <button
-            type="button"
-            onClick={() => {
-              setNewOrderForm((prev) => ({
-                ...prev,
-                orderNumber: `RS-${Math.floor(1000 + Math.random() * 9000)}`,
-              }));
-              setIsNewOrderOpen(true);
-            }}
-            className="px-4 py-2 bg-brand-blue text-white rounded-lg text-xs font-semibold hover:bg-blue-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Order</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const exportData = filteredOrders.map((o) => ({
-                OrderID: o.orderNumber || o.id,
-                Customer: o.customerName,
-                Email: o.customerEmail,
-                Phone: o.customerPhone || '',
-                Status: o.status,
-                Tracking: o.trackingNumber || '',
-                Total: o.totalAmount,
-                Date: o.createdAt?.toDate
-                  ? format(o.createdAt.toDate(), 'yyyy-MM-dd HH:mm:ss')
-                  : '',
-              }));
-              exportToCSV(exportData, `orders-${format(new Date(), 'yyyy-MM-dd')}.csv`);
-            }}
-            className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
-
-          <div className="relative flex-1 sm:w-56">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search orders..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30 focus:bg-white"
-            />
+    <div className="space-y-5">
+      {/* Header & Controls */}
+      <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200 space-y-4">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+          <div>
+            <h2 className="font-display text-lg font-bold text-slate-900">Order Management</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Track manufacturing purchase orders, tracking numbers, and delivery milestones
+            </p>
           </div>
 
-          <div className="relative" ref={dropdownRef}>
+          <div className="flex flex-wrap gap-2 w-full md:w-auto">
             <button
               type="button"
-              onClick={() => setDropdownOpen(!dropdownOpen)}
-              className="min-w-[130px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 capitalize flex items-center justify-between"
+              onClick={openNewOrderForm}
+              className="px-4 py-2 bg-brand-blue text-white rounded-lg text-xs font-semibold hover:bg-blue-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
             >
-              <span>{statusFilter === 'all' ? 'All Orders' : statusFilter}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-2" />
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Order</span>
             </button>
-            {dropdownOpen && (
-              <div className="absolute right-0 mt-1.5 w-44 bg-white border border-slate-200 rounded-xl shadow-lg z-20 py-1.5">
-                {[
-                  { value: 'all', label: 'All Orders' },
-                  { value: 'pending', label: 'Pending' },
-                  { value: 'processing', label: 'Processing' },
-                  { value: 'shipped', label: 'Shipped' },
-                  { value: 'delivered', label: 'Delivered' },
-                  { value: 'cancelled', label: 'Cancelled' },
-                ].map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => {
-                      setStatusFilter(opt.value);
-                      setDropdownOpen(false);
-                    }}
-                    className={`block w-full text-left px-3.5 py-2 text-xs font-medium ${
-                      statusFilter === opt.value
-                        ? 'bg-blue-50 text-brand-blue font-semibold'
-                        : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
+
+            <button
+              type="button"
+              onClick={handleExport}
+              className="px-3.5 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+
+            <div className="relative flex-1 sm:w-60">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search order #, buyer, tracking..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-7 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/30 focus:bg-white"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
+        </div>
+
+        {/* One-click status filter pills */}
+        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
+          {STATUS_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setStatusFilter(opt.value)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                statusFilter === opt.value
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              <span>{opt.label}</span>
+              <span
+                className={`font-mono tabular-nums text-[11px] ${
+                  statusFilter === opt.value ? 'text-slate-300' : 'text-slate-500'
+                }`}
+              >
+                {statusCounts[opt.value] ?? 0}
+              </span>
+            </button>
+          ))}
         </div>
       </div>
 
+      {/* Create Order Form */}
       {isNewOrderOpen && (
         <form
           onSubmit={createOrder}
-          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5"
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="font-display text-base font-bold text-slate-900">
-              Create B2B Production Order
-            </h3>
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Create B2B Production Order
+              </h3>
+              {sourceInquiryId && (
+                <p className="text-xs text-brand-blue mt-0.5">
+                  Pre-filled from quote inquiry — saving will automatically mark the inquiry contacted.
+                </p>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => setIsNewOrderOpen(false)}
-              className="p-1 text-slate-400 hover:text-slate-700"
+              aria-label="Close form"
+              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
                 Order Number *
@@ -340,7 +470,7 @@ export default function OrdersTab() {
                 onChange={(e) =>
                   setNewOrderForm({ ...newOrderForm, orderNumber: e.target.value })
                 }
-                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm"
+                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm font-mono"
               />
             </div>
             <div>
@@ -384,63 +514,10 @@ export default function OrdersTab() {
                 onChange={(e) =>
                   setNewOrderForm({ ...newOrderForm, customerPhone: e.target.value })
                 }
-                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm"
+                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm font-mono"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                Product Line *
-              </label>
-              <input
-                required
-                type="text"
-                maxLength={120}
-                value={newOrderForm.itemName}
-                onChange={(e) =>
-                  setNewOrderForm({ ...newOrderForm, itemName: e.target.value })
-                }
-                placeholder="e.g., Basketball Uniforms"
-                className="w-full border border-slate-300 rounded-lg p-2.5 text-sm"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Qty *</label>
-                <input
-                  required
-                  type="number"
-                  min={1}
-                  value={newOrderForm.itemQuantity}
-                  onChange={(e) =>
-                    setNewOrderForm({
-                      ...newOrderForm,
-                      itemQuantity: Number(e.target.value),
-                    })
-                  }
-                  className="w-full border border-slate-300 rounded-lg p-2.5 text-sm font-mono tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Unit ($) *
-                </label>
-                <input
-                  required
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={newOrderForm.itemPrice}
-                  onChange={(e) =>
-                    setNewOrderForm({
-                      ...newOrderForm,
-                      itemPrice: Number(e.target.value),
-                    })
-                  }
-                  className="w-full border border-slate-300 rounded-lg p-2.5 text-sm font-mono tabular-nums"
-                />
-              </div>
-            </div>
-            <div className="md:col-span-3">
+            <div className="md:col-span-2 lg:col-span-4">
               <label className="block text-xs font-medium text-slate-600 mb-1">
                 Shipping Destination
               </label>
@@ -456,7 +533,110 @@ export default function OrdersTab() {
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
+
+          {/* Multi-item line items */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-700">Order Line Items</span>
+              <button
+                type="button"
+                onClick={() => setLineItems((prev) => [...prev, { ...EMPTY_LINE }])}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-brand-blue hover:underline"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Item</span>
+              </button>
+            </div>
+
+            {lineItems.map((line, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2.5 items-end">
+                <div className="col-span-12 sm:col-span-6">
+                  {idx === 0 && (
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Product Name *
+                    </label>
+                  )}
+                  <input
+                    required
+                    type="text"
+                    maxLength={120}
+                    value={line.name}
+                    placeholder="e.g., Custom Sublimated Soccer Kits"
+                    onChange={(e) =>
+                      setLineItems((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item))
+                      )
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-sm"
+                  />
+                </div>
+                <div className="col-span-5 sm:col-span-2">
+                  {idx === 0 && (
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Qty *
+                    </label>
+                  )}
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={line.quantity}
+                    onChange={(e) =>
+                      setLineItems((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, quantity: Number(e.target.value) } : item
+                        )
+                      )
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div className="col-span-5 sm:col-span-3">
+                  {idx === 0 && (
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Unit Price ($) *
+                    </label>
+                  )}
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={line.price}
+                    onChange={(e) =>
+                      setLineItems((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, price: Number(e.target.value) } : item
+                        )
+                      )
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-lg p-2 text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div className="col-span-2 sm:col-span-1 flex justify-end">
+                  {lineItems.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setLineItems((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="Remove item"
+                      className="p-2 text-red-500 hover:bg-red-50 rounded-lg"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-sm">
+              <span className="text-slate-600 font-medium">Estimated Total</span>
+              <span className="font-mono tabular-nums font-bold text-slate-900">
+                ${orderTotalPreview.toFixed(2)}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setIsNewOrderOpen(false)}
@@ -466,14 +646,17 @@ export default function OrdersTab() {
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-brand-blue text-white text-xs font-semibold rounded-lg hover:bg-blue-700"
+              disabled={savingOrder}
+              className="px-5 py-2 bg-brand-blue text-white text-xs font-semibold rounded-lg hover:bg-blue-700 disabled:opacity-60 inline-flex items-center gap-1.5"
             >
-              Create Order
+              <Check className="w-3.5 h-3.5" />
+              <span>{savingOrder ? 'Saving...' : 'Create Order'}</span>
             </button>
           </div>
         </form>
       )}
 
+      {/* KPI Strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-xl border border-slate-200">
           <div className="text-xs text-slate-500">Total Orders</div>
@@ -484,36 +667,45 @@ export default function OrdersTab() {
         <div className="bg-white p-4 rounded-xl border border-slate-200">
           <div className="text-xs text-slate-500">Pending</div>
           <div className="font-mono tabular-nums text-2xl font-bold text-amber-600 mt-1">
-            {orders.filter((o) => o.status === 'pending').length}
+            {statusCounts.pending}
           </div>
         </div>
         <div className="bg-white p-4 rounded-xl border border-slate-200">
           <div className="text-xs text-slate-500">Delivered</div>
           <div className="font-mono tabular-nums text-2xl font-bold text-emerald-600 mt-1">
-            {orders.filter((o) => o.status === 'delivered').length}
+            {statusCounts.delivered}
           </div>
         </div>
         <div className="bg-white p-4 rounded-xl border border-slate-200">
           <div className="text-xs text-slate-500">Total Revenue</div>
           <div className="font-mono tabular-nums text-2xl font-bold text-slate-900 mt-1">
-            ${orders.reduce((acc, o) => acc + (o.totalAmount || 0), 0).toFixed(2)}
+            ${orders.reduce((acc, o) => acc + (o.totalAmount || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
         </div>
       </div>
 
+      {/* Main Split View */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className={selectedOrder ? 'xl:col-span-2' : 'xl:col-span-3'}>
-          {loading ? (
-            <div className="bg-white p-12 text-center rounded-xl border border-slate-200 text-sm text-slate-500">
-              Loading orders...
-            </div>
-          ) : filteredOrders.length === 0 ? (
+          {filteredOrders.length === 0 ? (
             <div className="bg-white p-12 text-center rounded-xl border border-slate-200 flex flex-col items-center">
               <ShoppingCart className="w-8 h-8 text-slate-300 mb-3" />
               <h3 className="text-sm font-semibold text-slate-900">No Orders Found</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Create a B2B order above or adjust your active filters.
+                {searchQuery || statusFilter !== 'all'
+                  ? 'Try clearing your search or status filter.'
+                  : 'Create a B2B order above or convert any quote inquiry directly.'}
               </p>
+              {!(searchQuery || statusFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={openNewOrderForm}
+                  className="mt-4 px-4 py-2 bg-brand-blue text-white rounded-lg text-xs font-semibold hover:bg-blue-700 inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create First Order</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -530,59 +722,43 @@ export default function OrdersTab() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredOrders.map((order) => (
-                      <tr
-                        key={order.id}
-                        className={`hover:bg-slate-50 transition-colors cursor-pointer ${
-                          selectedOrder?.id === order.id ? 'bg-blue-50/40' : ''
-                        }`}
-                        onClick={() => selectOrder(order)}
-                      >
-                        <td className="p-4 font-mono tabular-nums font-semibold text-slate-900">
-                          {order.orderNumber || order.id.substring(0, 8).toUpperCase()}
-                        </td>
-                        <td className="p-4">
-                          <div className="font-medium text-slate-900">{order.customerName}</div>
-                          <div className="text-xs text-slate-500">{order.customerEmail}</div>
-                        </td>
-                        <td className="p-4 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
-                          {order.createdAt?.toDate?.()?.toLocaleDateString() || 'Recent'}
-                        </td>
-                        <td className="p-4">
-                          <span
-                            className={`text-xs font-semibold capitalize ${getStatusLabelStyle(
-                              order.status
-                            )}`}
-                          >
-                            {order.status}
-                          </span>
-                        </td>
-                        <td className="p-4 text-right font-mono tabular-nums font-semibold text-slate-900">
-                          ${(order.totalAmount || 0).toFixed(2)}
-                        </td>
-                        <td
-                          className="p-4 text-center"
-                          onClick={(e) => e.stopPropagation()}
+                    {filteredOrders.map((order) => {
+                      const dateObj = toDateSafe(order.createdAt);
+                      return (
+                        <tr
+                          key={order.id}
+                          className={`hover:bg-slate-50 transition-colors cursor-pointer ${
+                            selectedOrder?.id === order.id ? 'bg-blue-50/50' : ''
+                          }`}
+                          onClick={() => selectOrder(order)}
                         >
-                          {confirmDeleteId === order.id ? (
-                            <div className="flex items-center justify-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => deleteOrder(order.id)}
-                                className="px-2 py-1 bg-red-600 text-white rounded text-xs font-semibold"
-                              >
-                                Delete
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="px-2 py-1 bg-slate-100 text-slate-600 rounded text-xs font-semibold"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-center gap-1.5">
+                          <td className="p-4 font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                            {order.orderNumber || order.id.substring(0, 8).toUpperCase()}
+                          </td>
+                          <td className="p-4">
+                            <div className="font-medium text-slate-900">{order.customerName}</div>
+                            <div className="text-xs text-slate-500">{order.customerEmail}</div>
+                          </td>
+                          <td className="p-4 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                            {dateObj ? format(dateObj, 'MMM d, yyyy') : 'Recent'}
+                          </td>
+                          <td className="p-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded text-[11px] font-semibold capitalize ${getStatusBadgeStyle(
+                                order.status
+                              )}`}
+                            >
+                              {order.status}
+                            </span>
+                          </td>
+                          <td className="p-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                            ${(order.totalAmount || 0).toFixed(2)}
+                          </td>
+                          <td
+                            className="p-4 text-center"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="flex items-center justify-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => selectOrder(order)}
@@ -593,17 +769,17 @@ export default function OrdersTab() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteId(order.id)}
+                                onClick={() => handleDeleteOrder(order)}
                                 className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
                                 title="Delete Order"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -611,6 +787,7 @@ export default function OrdersTab() {
           )}
         </div>
 
+        {/* Detail Drawer / Panel */}
         {selectedOrder && (
           <div className="xl:col-span-1 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col print-target print:border-none">
             <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between print:hidden">
@@ -618,17 +795,19 @@ export default function OrdersTab() {
                 <FileText className="w-4 h-4 text-brand-blue" />
                 <span>Order Details</span>
               </h3>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-3 py-1.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold"
+                  className="px-2.5 py-1.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
                 >
-                  Print
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedOrder(null)}
+                  onClick={() => setSelectedOrderId(null)}
+                  aria-label="Close details"
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
                 >
                   <X className="w-4 h-4" />
@@ -645,14 +824,29 @@ export default function OrdersTab() {
               <div className="flex justify-between items-start text-sm">
                 <div>
                   <p className="text-xs text-slate-500">Order Number</p>
-                  <p className="font-mono tabular-nums font-bold text-slate-900">
-                    {selectedOrder.orderNumber}
-                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="font-mono tabular-nums font-bold text-slate-900">
+                      {selectedOrder.orderNumber}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyTextSafe(selectedOrder.orderNumber);
+                        if (ok) success('Order number copied.');
+                      }}
+                      className="print:hidden text-slate-400 hover:text-brand-blue"
+                      title="Copy order number"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="text-right">
                   <p className="text-xs text-slate-500">Date</p>
                   <p className="font-mono tabular-nums text-xs text-slate-700">
-                    {selectedOrder.createdAt?.toDate?.()?.toLocaleDateString() || 'Recent'}
+                    {toDateSafe(selectedOrder.createdAt)
+                      ? format(toDateSafe(selectedOrder.createdAt)!, 'MMM d, yyyy')
+                      : 'Recent'}
                   </p>
                 </div>
               </div>
@@ -665,7 +859,13 @@ export default function OrdersTab() {
                       <button
                         key={s}
                         type="button"
-                        onClick={() => updateOrderFields(selectedOrder.id, { status: s })}
+                        onClick={() =>
+                          updateOrderFields(
+                            selectedOrder.id,
+                            { status: s },
+                            `Order ${selectedOrder.orderNumber} marked ${s}.`
+                          )
+                        }
                         className={`py-1.5 px-2 rounded-lg text-xs font-medium capitalize border transition-colors ${
                           selectedOrder.status === s
                             ? 'border-brand-blue bg-brand-blue text-white'
@@ -694,23 +894,51 @@ export default function OrdersTab() {
                   <button
                     type="button"
                     onClick={() =>
-                      updateOrderFields(selectedOrder.id, {
-                        status: selectedOrder.status,
-                        trackingNumber: trackingDraft.trim(),
-                      })
+                      updateOrderFields(
+                        selectedOrder.id,
+                        {
+                          status: selectedOrder.status,
+                          trackingNumber: trackingDraft.trim(),
+                        },
+                        'Tracking number saved.'
+                      )
                     }
-                    className="px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-brand-blue"
+                    className="px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-brand-blue transition-colors"
                   >
                     Save
                   </button>
                 </div>
               </div>
 
-              <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 text-sm space-y-2">
+              <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 text-sm space-y-1.5">
                 <div className="font-semibold text-slate-900">{selectedOrder.customerName}</div>
                 <div className="text-xs text-brand-blue">{selectedOrder.customerEmail}</div>
+                {selectedOrder.customerPhone && (
+                  <div className="font-mono tabular-nums text-xs text-slate-600">
+                    {selectedOrder.customerPhone}
+                  </div>
+                )}
                 {selectedOrder.shippingAddress && (
-                  <p className="text-xs text-slate-600">{selectedOrder.shippingAddress}</p>
+                  <p className="text-xs text-slate-600 pt-1">{selectedOrder.shippingAddress}</p>
+                )}
+
+                {selectedOrder.customerPhone && (
+                  <a
+                    href={buildWhatsAppUrl(
+                      selectedOrder.customerPhone,
+                      `Hello ${selectedOrder.customerName}, update on your RayanSports order ${selectedOrder.orderNumber}: Status is now "${selectedOrder.status}".${
+                        selectedOrder.trackingNumber
+                          ? ` Tracking #: ${selectedOrder.trackingNumber}`
+                          : ''
+                      }`
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="print:hidden mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white text-xs font-semibold transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Send Status on WhatsApp</span>
+                  </a>
                 )}
               </div>
 
@@ -721,13 +949,13 @@ export default function OrdersTab() {
                     key={idx}
                     className="flex justify-between items-center text-sm p-3 border border-slate-100 rounded-lg"
                   >
-                    <span>
+                    <span className="min-w-0 pr-2">
                       <span className="font-mono tabular-nums text-xs text-slate-500 mr-2">
                         {item.quantity}x
                       </span>
                       {item.name}
                     </span>
-                    <span className="font-mono tabular-nums font-semibold">
+                    <span className="font-mono tabular-nums font-semibold shrink-0">
                       ${((item.price || 0) * (item.quantity || 1)).toFixed(2)}
                     </span>
                   </div>

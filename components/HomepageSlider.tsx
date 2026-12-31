@@ -76,6 +76,7 @@ function sanitizeSlideImage(src: string | undefined, fallbackIndex: number): str
 export default function HomepageSlider() {
   const [currentSlide, setCurrentSlide] = useState(0);
   const [slides, setSlides] = useState<Slide[]>(DEFAULT_SLIDES);
+  const [isPaused, setIsPaused] = useState(false);
 
   useEffect(() => {
     let activeFlag = true;
@@ -110,22 +111,40 @@ export default function HomepageSlider() {
   }, []);
 
   useEffect(() => {
-    if (slides.length <= 1) return;
+    if (slides.length <= 1 || isPaused) return;
     const interval = setInterval(() => {
       setCurrentSlide((prev) => (prev >= slides.length - 1 ? 0 : prev + 1));
     }, 6000);
     return () => clearInterval(interval);
-  }, [slides.length]);
+  }, [slides.length, isPaused]);
 
   if (slides.length === 0) return null;
 
   const safeIndex = currentSlide < slides.length ? currentSlide : 0;
   const activeSlide = slides[safeIndex];
 
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (slides.length <= 1) return;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setCurrentSlide((prev) => (prev <= 0 ? slides.length - 1 : prev - 1));
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      setCurrentSlide((prev) => (prev >= slides.length - 1 ? 0 : prev + 1));
+    }
+  };
+
   return (
     <section
       aria-label="Featured Collections"
-      className="relative w-full h-[64vh] sm:h-[72vh] lg:h-[82vh] min-h-[460px] max-h-[780px] bg-slate-950 overflow-hidden"
+      aria-roledescription="carousel"
+      tabIndex={0}
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+      onFocus={() => setIsPaused(true)}
+      onBlur={() => setIsPaused(false)}
+      onKeyDown={handleKeyDown}
+      className="relative w-full h-[64vh] sm:h-[72vh] lg:h-[82vh] min-h-[460px] max-h-[780px] bg-slate-950 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue"
     >
       <AnimatePresence initial={false} mode="wait">
         <motion.div

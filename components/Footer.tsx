@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Phone, Mail, MapPin, MessageCircle } from 'lucide-react';
 import { COMPANY_INFO, OFFICIAL_CATEGORIES } from '@/lib/categories-data';
+import PWAInstallButton from './PWAInstallButton';
 
 export default function Footer() {
   return (
@@ -18,6 +19,9 @@ export default function Footer() {
               <span>ISO 9001:2015 Certified</span>
               <span aria-hidden="true">·</span>
               <span>Global B2B Exports</span>
+            </div>
+            <div className="pt-2">
+              <PWAInstallButton variant="footer" />
             </div>
           </div>
 

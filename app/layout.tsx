@@ -1,9 +1,10 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Outfit, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import { MessageCircle } from 'lucide-react';
 import './globals.css';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import AppShellProviders from '@/components/AppShellProviders';
 import { COMPANY_INFO, HERO_IMAGES } from '@/lib/categories-data';
 import { buildOrganizationAndSiteJsonLd, getBaseUrl } from '@/lib/seo';
 
@@ -30,6 +31,12 @@ const jetbrainsMono = JetBrains_Mono({
 
 const siteUrl = getBaseUrl();
 
+export const viewport: Viewport = {
+  themeColor: '#1f5fa8',
+  width: 'device-width',
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
@@ -51,8 +58,18 @@ export const metadata: Metadata = {
   authors: [{ name: 'RayanSports' }],
   creator: 'RayanSports',
   publisher: 'RayanSports Manufacturer & Exporters',
-  alternates: {
-    canonical: '/',
+  alternates: { canonical: '/' },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'RayanSports',
+  },
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   robots: {
     index: true,
@@ -100,30 +117,43 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${outfit.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
-      <body className="flex flex-col min-h-screen font-sans bg-white text-slate-900" suppressHydrationWarning>
+      <body
+        className="flex flex-col min-h-screen font-sans bg-white text-slate-900"
+        suppressHydrationWarning
+      >
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:px-4 focus:py-2 focus:bg-slate-900 focus:text-white focus:rounded-lg focus:text-xs focus:font-semibold"
+        >
+          Skip to main content
+        </a>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
             __html: JSON.stringify(organizationJsonLd).replace(/</g, '\\u003c'),
           }}
         />
-        <Navbar />
-        <main className="flex-grow">{children}</main>
-        <Footer />
-        <a
-          href={`${COMPANY_INFO.whatsappHref}?text=${encodeURIComponent(
-            'Hello RayanSports, I would like to inquire about custom sportswear manufacturing.'
-          )}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 rounded-lg shadow-lg transition-transform hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 whitespace-nowrap"
-          aria-label={`Chat with RayanSports on WhatsApp (${COMPANY_INFO.whatsappDisplay})`}
-        >
-          <MessageCircle className="w-5 h-5 shrink-0" />
-          <span className="hidden sm:inline text-xs font-semibold tracking-wide">
-            WhatsApp {COMPANY_INFO.whatsappDisplay}
-          </span>
-        </a>
+        <AppShellProviders>
+          <Navbar />
+          <main id="main-content" className="flex-grow">
+            {children}
+          </main>
+          <Footer />
+          <a
+            href={`${COMPANY_INFO.whatsappHref}?text=${encodeURIComponent(
+              'Hello RayanSports, I would like to inquire about custom sportswear manufacturing.'
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden sm:inline-flex fixed bottom-5 right-5 z-40 items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 rounded-lg shadow-lg transition-transform hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 whitespace-nowrap print:hidden"
+            aria-label={`Chat with RayanSports on WhatsApp (${COMPANY_INFO.whatsappDisplay})`}
+          >
+            <MessageCircle className="w-5 h-5 shrink-0" />
+            <span className="text-xs font-semibold tracking-wide">
+              WhatsApp {COMPANY_INFO.whatsappDisplay}
+            </span>
+          </a>
+        </AppShellProviders>
       </body>
     </html>
   );

@@ -1,18 +1,116 @@
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useState, useEffect, useSyncExternalStore, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { collection, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
-import { CheckCircle2, MessageCircle, Mail } from 'lucide-react';
+import { CheckCircle2, MessageCircle, Mail, Copy, Check, Trash2, ShoppingBag } from 'lucide-react';
 import { db } from '@/lib/firebase';
 import { COMPANY_INFO, OFFICIAL_PRODUCTS } from '@/lib/categories-data';
+import { useQuoteList } from '@/components/QuoteListProvider';
 
-function QuoteForm() {
+const DRAFT_STORAGE_KEY = 'rayansports_quote_draft_v1';
+const noopSubscribe = () => () => {};
+
+interface QuoteFormState {
+  productName: string;
+  quantity: string;
+  size: string;
+  fabric: string;
+  printingMethod: string;
+  name: string;
+  email: string;
+  phone: string;
+  country: string;
+  message: string;
+}
+
+const DEFAULT_FORM_STATE: QuoteFormState = {
+  productName: '',
+  quantity: '',
+  size: '',
+  fabric: '100% Polyester Mesh',
+  printingMethod: 'Sublimation',
+  name: '',
+  email: '',
+  phone: '',
+  country: '',
+  message: '',
+};
+
+function computeInitialFormState(
+  defaultProduct: string,
+  fromBag: boolean,
+  bagSummary: { productName: string; quantity: string; notes: string },
+  hasBagItems: boolean
+): { initial: QuoteFormState; restoredDraft: boolean; importedBag: boolean } {
+  let base: QuoteFormState = { ...DEFAULT_FORM_STATE };
+  let restoredDraft = false;
+  let importedBag = false;
+
+  if (typeof window !== 'undefined') {
+    try {
+      const savedRaw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw) as Partial<QuoteFormState>;
+        if (parsed && typeof parsed === 'object') {
+          base = {
+            productName: typeof parsed.productName === 'string' ? parsed.productName : '',
+            quantity: typeof parsed.quantity === 'string' ? parsed.quantity : '',
+            size: typeof parsed.size === 'string' ? parsed.size : '',
+            fabric: typeof parsed.fabric === 'string' && parsed.fabric ? parsed.fabric : '100% Polyester Mesh',
+            printingMethod:
+              typeof parsed.printingMethod === 'string' && parsed.printingMethod
+                ? parsed.printingMethod
+                : 'Sublimation',
+            name: typeof parsed.name === 'string' ? parsed.name : '',
+            email: typeof parsed.email === 'string' ? parsed.email : '',
+            phone: typeof parsed.phone === 'string' ? parsed.phone : '',
+            country: typeof parsed.country === 'string' ? parsed.country : '',
+            message: typeof parsed.message === 'string' ? parsed.message : '',
+          };
+          restoredDraft = Boolean(
+            base.productName || base.quantity || base.name || base.email || base.message
+          );
+        }
+      }
+    } catch {
+      // Ignore corrupt draft storage
+    }
+  }
+
+  if (fromBag && hasBagItems) {
+    base = {
+      ...base,
+      productName: bagSummary.productName,
+      quantity: bagSummary.quantity,
+      message: bagSummary.notes,
+    };
+    importedBag = true;
+  } else if (defaultProduct) {
+    base = { ...base, productName: defaultProduct };
+  }
+
+  return { initial: base, restoredDraft, importedBag };
+}
+
+function QuoteFormInner() {
   const searchParams = useSearchParams();
   const defaultProduct = searchParams.get('product') || '';
+  const fromBag = searchParams.get('fromBag') === '1';
+  const { items: bagItems, buildQuoteFormSummary, clearItems, openDrawer } = useQuoteList();
 
+  const [initialMeta] = useState(() =>
+    computeInitialFormState(defaultProduct, fromBag, buildQuoteFormSummary(), bagItems.length > 0)
+  );
+
+  const [formData, setFormData] = useState<QuoteFormState>(initialMeta.initial);
+  const [draftNoticeVisible, setDraftNoticeVisible] = useState<boolean>(
+    initialMeta.restoredDraft && !initialMeta.importedBag
+  );
+  const [bagNoticeVisible, setBagNoticeVisible] = useState<boolean>(initialMeta.importedBag);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
   const [submittedLinks, setSubmittedLinks] = useState<{
     whatsappHref: string;
     emailHref: string;
@@ -20,18 +118,27 @@ function QuoteForm() {
   } | null>(null);
   const [error, setError] = useState('');
 
-  const [formData, setFormData] = useState({
-    productName: defaultProduct,
-    quantity: '',
-    size: '',
-    fabric: '100% Polyester Mesh',
-    printingMethod: 'Sublimation',
-    name: '',
-    email: '',
-    phone: '',
-    country: '',
-    message: '',
-  });
+  useEffect(() => {
+    try {
+      const hasAnyContent = Boolean(
+        formData.productName ||
+          formData.quantity ||
+          formData.size ||
+          formData.name ||
+          formData.email ||
+          formData.phone ||
+          formData.country ||
+          formData.message
+      );
+      if (hasAnyContent) {
+        window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(formData));
+      } else {
+        window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [formData]);
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
@@ -39,8 +146,19 @@ function QuoteForm() {
     setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
-  const buildWhatsAppLink = () => {
-    const messageText = [
+  const handleClearDraft = () => {
+    setFormData({ ...DEFAULT_FORM_STATE });
+    setDraftNoticeVisible(false);
+    setBagNoticeVisible(false);
+    try {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const buildSummaryText = () =>
+    [
       'New Quote Request - RayanSports',
       `Product: ${formData.productName}`,
       `Quantity: ${formData.quantity}`,
@@ -51,32 +169,29 @@ function QuoteForm() {
       `Email: ${formData.email}`,
       `Phone: ${formData.phone}`,
       `Country: ${formData.country}`,
-      formData.message ? `Details: ${formData.message}` : '',
+      formData.message ? `Details:\n${formData.message}` : '',
     ]
       .filter(Boolean)
       .join('\n');
 
-    return `${COMPANY_INFO.whatsappHref}?text=${encodeURIComponent(messageText)}`;
-  };
+  const buildWhatsAppLink = () =>
+    `${COMPANY_INFO.whatsappHref}?text=${encodeURIComponent(buildSummaryText())}`;
 
   const buildEmailLink = () => {
     const subject = `Quote Request: ${formData.productName}`;
-    const body = [
-      `Product: ${formData.productName}`,
-      `Quantity: ${formData.quantity}`,
-      `Size Breakdown: ${formData.size}`,
-      `Fabric: ${formData.fabric}`,
-      `Printing Method: ${formData.printingMethod}`,
-      '',
-      `Name: ${formData.name}`,
-      `Email: ${formData.email}`,
-      `Phone: ${formData.phone}`,
-      `Country: ${formData.country}`,
-      '',
-      `Message: ${formData.message}`,
-    ].join('\n');
+    return `mailto:${COMPANY_INFO.email}?subject=${encodeURIComponent(
+      subject
+    )}&body=${encodeURIComponent(buildSummaryText())}`;
+  };
 
-    return `mailto:${COMPANY_INFO.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  const handleCopySummary = async () => {
+    try {
+      await navigator.clipboard.writeText(buildSummaryText());
+      setCopiedSummary(true);
+      window.setTimeout(() => setCopiedSummary(false), 2000);
+    } catch {
+      setCopiedSummary(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -106,8 +221,7 @@ function QuoteForm() {
         createdAt: serverTimestamp(),
       };
 
-      const inquiryRef = doc(collection(db, 'inquiries'), inquiryId);
-      await setDoc(inquiryRef, payload);
+      await setDoc(doc(collection(db, 'inquiries'), inquiryId), payload);
 
       setSubmittedLinks({
         whatsappHref: buildWhatsAppLink(),
@@ -115,18 +229,15 @@ function QuoteForm() {
         productName: formData.productName,
       });
 
-      setFormData({
-        productName: '',
-        quantity: '',
-        size: '',
-        fabric: '100% Polyester Mesh',
-        printingMethod: 'Sublimation',
-        name: '',
-        email: '',
-        phone: '',
-        country: '',
-        message: '',
-      });
+      setFormData({ ...DEFAULT_FORM_STATE });
+      setDraftNoticeVisible(false);
+      setBagNoticeVisible(false);
+      try {
+        window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch {
+        // Ignore
+      }
+      if (fromBag && bagItems.length > 0) clearItems();
     } catch (err) {
       console.error('Failed to submit inquiry:', err);
       setError('Failed to submit quote request. Please check your inputs or contact us directly on WhatsApp.');
@@ -180,8 +291,40 @@ function QuoteForm() {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-8">
+      {(bagNoticeVisible || draftNoticeVisible) && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/80 border border-slate-700 rounded-lg px-4 py-3 text-xs text-slate-200">
+          <div className="flex items-center gap-2">
+            <ShoppingBag className="w-4 h-4 text-blue-400 shrink-0" />
+            <span>
+              {bagNoticeVisible
+                ? `Loaded ${bagItems.length} item${bagItems.length === 1 ? '' : 's'} from your Quote Bag.`
+                : 'Your saved quote draft was restored automatically.'}
+            </span>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {bagItems.length > 0 && (
+              <button
+                type="button"
+                onClick={openDrawer}
+                className="text-blue-400 hover:text-white font-semibold hover:underline"
+              >
+                Edit Bag
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleClearDraft}
+              className="inline-flex items-center gap-1 text-slate-400 hover:text-red-300 font-medium"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {error && (
-        <div className="bg-red-500/15 border border-red-500/30 text-red-200 p-4 rounded-lg text-sm">
+        <div role="alert" className="bg-red-500/15 border border-red-500/30 text-red-200 p-4 rounded-lg text-sm">
           {error}
         </div>
       )}
@@ -192,10 +335,11 @@ function QuoteForm() {
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="col-span-full">
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-product-name" className="block text-xs font-medium text-slate-300 mb-1.5">
               Product Name / Line *
             </label>
             <input
+              id="quote-product-name"
               required
               type="text"
               list="official-product-options"
@@ -213,10 +357,11 @@ function QuoteForm() {
             </datalist>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-quantity" className="block text-xs font-medium text-slate-300 mb-1.5">
               Order Quantity *
             </label>
             <input
+              id="quote-quantity"
               required
               type="text"
               name="quantity"
@@ -228,10 +373,11 @@ function QuoteForm() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-size" className="block text-xs font-medium text-slate-300 mb-1.5">
               Size Breakdown *
             </label>
             <input
+              id="quote-size"
               required
               type="text"
               name="size"
@@ -243,10 +389,11 @@ function QuoteForm() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-fabric" className="block text-xs font-medium text-slate-300 mb-1.5">
               Fabric Preference
             </label>
             <select
+              id="quote-fabric"
               name="fabric"
               value={formData.fabric}
               onChange={handleChange}
@@ -260,10 +407,11 @@ function QuoteForm() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-printing" className="block text-xs font-medium text-slate-300 mb-1.5">
               Decoration / Printing Method
             </label>
             <select
+              id="quote-printing"
               name="printingMethod"
               value={formData.printingMethod}
               onChange={handleChange}
@@ -284,10 +432,12 @@ function QuoteForm() {
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-name" className="block text-xs font-medium text-slate-300 mb-1.5">
               Full Name *
             </label>
             <input
+              id="quote-name"
+              autoComplete="name"
               required
               type="text"
               name="name"
@@ -299,10 +449,12 @@ function QuoteForm() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-email" className="block text-xs font-medium text-slate-300 mb-1.5">
               Email Address *
             </label>
             <input
+              id="quote-email"
+              autoComplete="email"
               required
               type="email"
               name="email"
@@ -314,10 +466,12 @@ function QuoteForm() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-phone" className="block text-xs font-medium text-slate-300 mb-1.5">
               Phone / WhatsApp *
             </label>
             <input
+              id="quote-phone"
+              autoComplete="tel"
               required
               type="tel"
               name="phone"
@@ -329,10 +483,12 @@ function QuoteForm() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-country" className="block text-xs font-medium text-slate-300 mb-1.5">
               Country *
             </label>
             <input
+              id="quote-country"
+              autoComplete="country-name"
               required
               type="text"
               name="country"
@@ -344,10 +500,11 @@ function QuoteForm() {
             />
           </div>
           <div className="col-span-full">
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label htmlFor="quote-message" className="block text-xs font-medium text-slate-300 mb-1.5">
               Additional Details / Custom Artwork Notes
             </label>
             <textarea
+              id="quote-message"
               name="message"
               rows={4}
               maxLength={2000}
@@ -368,20 +525,43 @@ function QuoteForm() {
         >
           {isSubmitting ? 'Submitting Quote Request...' : 'Submit B2B Quote Request'}
         </button>
+        <button
+          type="button"
+          onClick={handleCopySummary}
+          className="inline-flex justify-center items-center gap-2 px-5 py-3.5 border border-slate-700 rounded-lg text-sm font-semibold text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
+        >
+          {copiedSummary ? (
+            <>
+              <Check className="w-4 h-4 text-emerald-400" />
+              <span>Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="w-4 h-4" />
+              <span>Copy Summary</span>
+            </>
+          )}
+        </button>
         <a
-          href={`${COMPANY_INFO.whatsappHref}?text=${encodeURIComponent(
-            `Hello RayanSports, I need a custom quote for ${formData.productName || 'sportswear'}.`
-          )}`}
+          href={buildWhatsAppLink()}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex justify-center items-center gap-2 px-6 py-3.5 border border-emerald-500 rounded-lg text-sm font-semibold text-emerald-400 hover:bg-emerald-500 hover:text-white transition-colors whitespace-nowrap"
         >
           <MessageCircle className="w-4 h-4" />
-          <span>Chat on WhatsApp</span>
+          <span>WhatsApp</span>
         </a>
       </div>
     </form>
   );
+}
+
+function ClientQuoteForm() {
+  const isClient = useSyncExternalStore(noopSubscribe, () => true, () => false);
+  if (!isClient) {
+    return <div className="text-center py-10 text-sm text-slate-400">Loading quote form...</div>;
+  }
+  return <QuoteFormInner />;
 }
 
 export default function RequestQuotePage() {
@@ -397,7 +577,7 @@ export default function RequestQuotePage() {
               Request a Custom Quote
             </h1>
             <p className="mt-2 text-sm text-slate-300">
-              Complete the specification form below to receive custom unit pricing and lead times within 24 hours.
+              Complete the specification form below to receive custom unit pricing and lead times within 24 hours. Drafts save automatically on your device.
             </p>
           </div>
           <div className="p-8 sm:p-10">
@@ -408,7 +588,7 @@ export default function RequestQuotePage() {
                 </div>
               }
             >
-              <QuoteForm />
+              <ClientQuoteForm />
             </Suspense>
           </div>
         </div>
