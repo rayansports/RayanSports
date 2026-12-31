@@ -240,6 +240,32 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
     }
 
+    function isValidChatId(id) {
+      return id is string && id.size() >= 25 && id.size() <= 80 && id.matches('^chat-[a-f0-9-]+$');
+    }
+
+    function isValidChat(data) {
+      return data.keys().hasAll(['buyerName', 'status', 'lastMessage', 'lastSender', 'unreadForAdmin', 'unreadForBuyer', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['buyerName', 'buyerEmail', 'buyerPhone', 'productContext', 'status', 'lastMessage', 'lastSender', 'unreadForAdmin', 'unreadForBuyer', 'createdAt', 'updatedAt'])
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 100
+        && (!('buyerEmail' in data) || (data.buyerEmail is string && data.buyerEmail.size() <= 150))
+        && (!('buyerPhone' in data) || (data.buyerPhone is string && data.buyerPhone.size() <= 50))
+        && (!('productContext' in data) || (data.productContext is string && data.productContext.size() <= 200))
+        && data.status is string && data.status in ['open', 'closed']
+        && data.lastMessage is string && data.lastMessage.size() <= 2000
+        && data.lastSender is string && data.lastSender in ['buyer', 'admin']
+        && data.unreadForAdmin is number && data.unreadForAdmin >= 0 && data.unreadForAdmin <= 10000
+        && data.unreadForBuyer is number && data.unreadForBuyer >= 0 && data.unreadForBuyer <= 10000;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderRole', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderRole', 'senderName', 'text', 'createdAt'])
+        && data.senderRole is string && data.senderRole in ['buyer', 'admin']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000;
+    }
+
     // Pages Collection (Public Read, Admin Write)
     match /pages/{pageId} {
       allow get: if isValidId(pageId);
@@ -247,6 +273,54 @@ service cloud.firestore {
       allow create: if isValidId(pageId) && isAdmin() && isValidPage(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(pageId) && isAdmin() && isValidPage(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(pageId) && isAdmin();
+    }
+
+    // Live Chat Threads (Unguessable session capability ID for buyer get/create/reply; Admin full inbox)
+    match /chats/{chatId} {
+      allow get: if isValidId(chatId) && (isAdmin() || isValidChatId(chatId));
+      allow list: if isAdmin();
+      allow create: if isValidChatId(chatId)
+        && isValidChat(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().status == 'open'
+        && incoming().lastSender == 'buyer'
+        && incoming().unreadForAdmin == 1
+        && incoming().unreadForBuyer == 0;
+      allow update: if isValidId(chatId)
+        && isValidChat(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isValidChatId(chatId)
+            && existing().status == 'open'
+            && incoming().status == 'open'
+            && incoming().buyerName == existing().buyerName
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSender', 'unreadForAdmin', 'unreadForBuyer', 'updatedAt'])
+            && incoming().unreadForAdmin >= existing().unreadForAdmin
+            && incoming().unreadForBuyer <= existing().unreadForBuyer
+            && (incoming().lastSender == 'buyer' || incoming().lastSender == existing().lastSender)
+          )
+        );
+      allow delete: if isValidId(chatId) && isAdmin();
+
+      // Live Chat Messages Subcollection (Immutable messages; role verified against isAdmin())
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId) && isValidId(messageId) && (isAdmin() || isValidChatId(chatId));
+        allow list: if isAdmin() || (isValidChatId(chatId) && exists(/databases/$(database)/documents/chats/$(chatId)));
+        allow create: if isValidId(chatId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/chats/$(chatId))
+          && (
+            (isAdmin() && incoming().senderRole == 'admin') ||
+            (isValidChatId(chatId) && incoming().senderRole == 'buyer' && get(/databases/$(database)/documents/chats/$(chatId)).data.status == 'open')
+          );
+        allow update: if false;
+        allow delete: if isValidId(chatId) && isValidId(messageId) && isAdmin();
+      }
     }
   }
 }

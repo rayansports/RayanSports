@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   LayoutDashboard,
   MessageSquare,
+  MessageCircle,
   Image as ImageIcon,
   Settings,
   Package,
@@ -45,7 +46,7 @@ export default function AdminSidebar({
   handleLogout,
   userEmail,
 }: AdminSidebarProps) {
-  const { newInquiriesCount, pendingOrdersCount } = useAdminData();
+  const { newInquiriesCount, pendingOrdersCount, unreadChatsCount } = useAdminData();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     storefront: true,
     crm: true,
@@ -65,7 +66,7 @@ export default function AdminSidebar({
       label: string;
       icon: React.ComponentType<{ className?: string }>;
       badge?: number;
-      badgeTone?: 'blue' | 'amber';
+      badgeTone?: 'blue' | 'amber' | 'emerald';
     }[];
   }[] = [
     {
@@ -89,6 +90,13 @@ export default function AdminSidebar({
       label: 'Customer Relations',
       icon: UserCircle,
       items: [
+        {
+          id: 'live-chat',
+          label: 'Live Chat',
+          icon: MessageCircle,
+          badge: unreadChatsCount > 0 ? unreadChatsCount : undefined,
+          badgeTone: 'emerald',
+        },
         {
           id: 'inquiries',
           label: 'Quote Inquiries',
@@ -208,7 +216,11 @@ export default function AdminSidebar({
                       const Icon = item.icon;
                       const isActive = activeTab === item.id;
                       const badgeClasses =
-                        item.badgeTone === 'amber'
+                        item.badgeTone === 'emerald'
+                          ? isActive
+                            ? 'bg-white/20 text-white'
+                            : 'bg-emerald-500/20 text-emerald-300'
+                          : item.badgeTone === 'amber'
                           ? isActive
                             ? 'bg-white/20 text-white'
                             : 'bg-amber-500/20 text-amber-300'

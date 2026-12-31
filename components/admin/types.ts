@@ -8,6 +8,7 @@ export type AdminTabId =
   | 'orders'
   | 'products'
   | 'inquiries'
+  | 'live-chat'
   | 'slideshow'
   | 'pages'
   | 'users'
@@ -110,6 +111,29 @@ export interface OrderDraftPrefill {
   sourceInquiryId?: string;
 }
 
+export interface ChatRecord {
+  id: string;
+  buyerName: string;
+  buyerEmail?: string;
+  buyerPhone?: string;
+  productContext?: string;
+  status: 'open' | 'closed';
+  lastMessage: string;
+  lastSender: 'buyer' | 'admin';
+  unreadForAdmin: number;
+  unreadForBuyer: number;
+  createdAt?: FirestoreTimestampLike;
+  updatedAt?: FirestoreTimestampLike;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  senderRole: 'buyer' | 'admin';
+  senderName: string;
+  text: string;
+  createdAt?: FirestoreTimestampLike;
+}
+
 export type QuickActionIntent =
   | { type: 'new-order'; draft?: OrderDraftPrefill }
   | { type: 'new-product' }
@@ -117,6 +141,7 @@ export type QuickActionIntent =
   | { type: 'new-page' }
   | { type: 'focus-order'; id: string }
   | { type: 'focus-inquiry'; id: string }
+  | { type: 'focus-chat'; id: string }
   | { type: 'filter-inquiries'; status: 'all' | InquiryStatus }
   | { type: 'filter-orders'; status: 'all' | OrderStatus }
   | null;

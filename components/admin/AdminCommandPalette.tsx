@@ -9,6 +9,7 @@ import {
   ShoppingCart,
   Package,
   MessageSquare,
+  MessageCircle,
   Image as ImageIcon,
   FileText,
   Users,
@@ -29,7 +30,7 @@ interface AdminCommandPaletteProps {
 
 interface CommandItem {
   id: string;
-  group: 'Quick Actions' | 'Pages' | 'Recent Inquiries' | 'Recent Orders' | 'Products';
+  group: 'Quick Actions' | 'Pages' | 'Live Chats' | 'Recent Inquiries' | 'Recent Orders' | 'Products';
   label: string;
   meta?: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -38,7 +39,7 @@ interface CommandItem {
 
 /**
  * Keyboard-driven command palette (Ctrl+K / Cmd+K) for instant navigation,
- * quick record creation, and live search across inquiries, orders, and products.
+ * quick record creation, and live search across inquiries, orders, chats, and products.
  */
 export default function AdminCommandPalette({
   isOpen,
@@ -46,7 +47,7 @@ export default function AdminCommandPalette({
   onNavigate,
 }: AdminCommandPaletteProps) {
   const router = useRouter();
-  const { inquiries, orders, products, setIntent } = useAdminData();
+  const { inquiries, orders, products, chats, setIntent } = useAdminData();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -148,11 +149,34 @@ export default function AdminCommandPalette({
       { id: 'nav-orders', group: 'Pages', label: 'Orders', meta: 'Purchase Orders', icon: ShoppingCart, onSelect: () => onNavigate('orders') },
       { id: 'nav-products', group: 'Pages', label: 'Products & Categories', meta: 'Catalog', icon: Package, onSelect: () => onNavigate('products') },
       { id: 'nav-inquiries', group: 'Pages', label: 'Quote Inquiries', meta: 'Buyers & Leads', icon: MessageSquare, onSelect: () => onNavigate('inquiries') },
+      { id: 'nav-live-chat', group: 'Pages', label: 'Live Chat', meta: 'Real-time Buyer Support', icon: MessageCircle, onSelect: () => onNavigate('live-chat') },
       { id: 'nav-slideshow', group: 'Pages', label: 'Slideshow CMS', meta: 'Hero Banners', icon: ImageIcon, onSelect: () => onNavigate('slideshow') },
       { id: 'nav-pages', group: 'Pages', label: 'CMS Pages', meta: 'Policies & Guides', icon: FileText, onSelect: () => onNavigate('pages') },
       { id: 'nav-users', group: 'Pages', label: 'Users & Roles', meta: 'Admins & Staff', icon: Users, onSelect: () => onNavigate('users') },
       { id: 'nav-settings', group: 'Pages', label: 'Platform Settings', meta: 'Contact & SEO', icon: Settings, onSelect: () => onNavigate('settings') },
     ];
+
+    const chatItems: CommandItem[] = chats
+      .filter(
+        (c) =>
+          !q ||
+          (c.buyerName || '').toLowerCase().includes(q) ||
+          (c.buyerEmail || '').toLowerCase().includes(q) ||
+          (c.productContext || '').toLowerCase().includes(q) ||
+          (c.lastMessage || '').toLowerCase().includes(q)
+      )
+      .slice(0, q ? 5 : 3)
+      .map((c) => ({
+        id: `chat-${c.id}`,
+        group: 'Live Chats',
+        label: c.buyerName || 'Website Visitor',
+        meta: c.unreadForAdmin > 0 ? `${c.unreadForAdmin} unread · ${c.status}` : c.status,
+        icon: MessageCircle,
+        onSelect: () => {
+          setIntent({ type: 'focus-chat', id: c.id });
+          onNavigate('live-chat');
+        },
+      }));
 
     const inquiryItems: CommandItem[] = inquiries
       .filter(
@@ -226,11 +250,12 @@ export default function AdminCommandPalette({
     return [
       ...filteredActions,
       ...filteredNav,
+      ...chatItems,
       ...orderItems,
       ...inquiryItems,
       ...productItems,
     ];
-  }, [query, inquiries, orders, products, onNavigate, setIntent, router]);
+  }, [query, inquiries, orders, products, chats, onNavigate, setIntent, router]);
 
   const safeIndex = activeIndex < commands.length ? activeIndex : 0;
 

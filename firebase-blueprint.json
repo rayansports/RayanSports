@@ -146,6 +146,37 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "slug", "content", "metaDescription", "isActive", "createdAt", "updatedAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Live buyer-to-admin support and sales conversation thread keyed by unguessable session chatId",
+      "type": "object",
+      "properties": {
+        "buyerName": { "type": "string", "maxLength": 100 },
+        "buyerEmail": { "type": "string", "maxLength": 150 },
+        "buyerPhone": { "type": "string", "maxLength": 50 },
+        "productContext": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "lastMessage": { "type": "string", "maxLength": 2000 },
+        "lastSender": { "type": "string", "enum": ["buyer", "admin"] },
+        "unreadForAdmin": { "type": "number" },
+        "unreadForBuyer": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerName", "status", "lastMessage", "lastSender", "unreadForAdmin", "unreadForBuyer", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Immutable live chat message inside a conversation subcollection",
+      "type": "object",
+      "properties": {
+        "senderRole": { "type": "string", "enum": ["buyer", "admin"] },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderRole", "senderName", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -184,6 +215,14 @@
     "pages": {
       "schema": { "$ref": "#/entities/Page" },
       "description": "Stores CMS pages"
+    },
+    "chats": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Stores live chat threads between buyers and RayanSports admins"
+    },
+    "chats/{chatId}/messages": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Stores immutable live chat messages inside a conversation"
     }
   }
 }

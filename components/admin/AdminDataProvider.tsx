@@ -24,6 +24,7 @@ import {
   type OrderRecord,
   type ProductRecord,
   type CategoryRecord,
+  type ChatRecord,
   type QuickActionIntent,
   extractFriendlyError,
 } from './types';
@@ -33,15 +34,19 @@ interface AdminDataContextValue {
   orders: OrderRecord[];
   products: ProductRecord[];
   categories: CategoryRecord[];
+  chats: ChatRecord[];
   loadingInquiries: boolean;
   loadingOrders: boolean;
   loadingCatalog: boolean;
+  loadingChats: boolean;
   inquiriesError: string | null;
   ordersError: string | null;
   catalogError: string | null;
+  chatsError: string | null;
   newInquiriesCount: number;
   pendingOrdersCount: number;
   activeProductsCount: number;
+  unreadChatsCount: number;
   lastSyncedAt: Date | null;
   refreshing: boolean;
   refreshCoreData: () => Promise<void>;
@@ -62,15 +67,18 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const [chats, setChats] = useState<ChatRecord[]>([]);
 
   const [loadingInquiries, setLoadingInquiries] = useState(true);
   const [loadingOrders, setLoadingOrders] = useState(true);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [loadingCategories, setLoadingCategories] = useState(true);
+  const [loadingChats, setLoadingChats] = useState(true);
 
   const [inquiriesError, setInquiriesError] = useState<string | null>(null);
   const [ordersError, setOrdersError] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [chatsError, setChatsError] = useState<string | null>(null);
 
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -83,6 +91,7 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
         setLoadingOrders(false);
         setLoadingProducts(false);
         setLoadingCategories(false);
+        setLoadingChats(false);
       });
       return;
     }
@@ -199,11 +208,40 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
       }
     );
 
+    const qChats = query(
+      collection(db, 'chats'),
+      orderBy('updatedAt', 'desc'),
+      limit(50)
+    );
+    const unSubChats = onSnapshot(
+      qChats,
+      (snapshot) => {
+        setChats(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ChatRecord, 'id'>),
+          }))
+        );
+        setChatsError(null);
+        setLoadingChats(false);
+        setLastSyncedAt(new Date());
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'chats');
+        } catch (wrapped) {
+          setChatsError(extractFriendlyError(wrapped, 'Unable to load live chats.'));
+        }
+        setLoadingChats(false);
+      }
+    );
+
     return () => {
       unSubInquiries();
       unSubOrders();
       unSubCategories();
       unSubProducts();
+      unSubChats();
     };
   }, []);
 
@@ -212,19 +250,22 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
     if (!db) return;
     setRefreshing(true);
     try {
-      const [inqSnap, ordSnap, catSnap, prodSnap] = await Promise.all([
+      const [inqSnap, ordSnap, catSnap, prodSnap, chatSnap] = await Promise.all([
         getDocs(query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'), limit(100))),
         getDocs(query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(100))),
         getDocs(query(collection(db, 'categories'), orderBy('name', 'asc'), limit(50))),
         getDocs(query(collection(db, 'products'), orderBy('createdAt', 'desc'), limit(200))),
+        getDocs(query(collection(db, 'chats'), orderBy('updatedAt', 'desc'), limit(50))),
       ]);
       setInquiries(inqSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InquiryRecord, 'id'>) })));
       setOrders(ordSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<OrderRecord, 'id'>) })));
       setCategories(catSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CategoryRecord, 'id'>) })));
       setProducts(prodSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProductRecord, 'id'>) })));
+      setChats(chatSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatRecord, 'id'>) })));
       setInquiriesError(null);
       setOrdersError(null);
       setCatalogError(null);
+      setChatsError(null);
       setLastSyncedAt(new Date());
     } finally {
       setRefreshing(false);
@@ -246,21 +287,30 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
     [products]
   );
 
+  const unreadChatsCount = useMemo(
+    () => chats.filter((c) => c.status === 'open' && (c.unreadForAdmin ?? 0) > 0).length,
+    [chats]
+  );
+
   const value = useMemo<AdminDataContextValue>(
     () => ({
       inquiries,
       orders,
       products,
       categories,
+      chats,
       loadingInquiries,
       loadingOrders,
       loadingCatalog: loadingProducts || loadingCategories,
+      loadingChats,
       inquiriesError,
       ordersError,
       catalogError,
+      chatsError,
       newInquiriesCount,
       pendingOrdersCount,
       activeProductsCount,
+      unreadChatsCount,
       lastSyncedAt,
       refreshing,
       refreshCoreData,
@@ -272,16 +322,20 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
       orders,
       products,
       categories,
+      chats,
       loadingInquiries,
       loadingOrders,
       loadingProducts,
       loadingCategories,
+      loadingChats,
       inquiriesError,
       ordersError,
       catalogError,
+      chatsError,
       newInquiriesCount,
       pendingOrdersCount,
       activeProductsCount,
+      unreadChatsCount,
       lastSyncedAt,
       refreshing,
       refreshCoreData,

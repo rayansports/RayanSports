@@ -20,6 +20,7 @@ import {
   Search,
   RefreshCw,
   MessageSquare,
+  MessageCircle,
   ShoppingCart,
 } from 'lucide-react';
 
@@ -29,6 +30,10 @@ const DashboardTab = dynamic(() => import('@/components/admin/DashboardTab'), {
   loading: () => <TabSkeleton variant="dashboard" />,
 });
 const InquiriesTab = dynamic(() => import('@/components/admin/InquiriesTab'), {
+  ssr: false,
+  loading: () => <TabSkeleton variant="table" />,
+});
+const LiveChatTab = dynamic(() => import('@/components/admin/LiveChatTab'), {
   ssr: false,
   loading: () => <TabSkeleton variant="table" />,
 });
@@ -61,6 +66,7 @@ const VALID_TABS: AdminTabId[] = [
   'dashboard',
   'orders',
   'products',
+  'live-chat',
   'inquiries',
   'slideshow',
   'pages',
@@ -72,6 +78,7 @@ const TAB_LABELS: Record<AdminTabId, string> = {
   dashboard: 'Dashboard',
   orders: 'Orders',
   products: 'Products & Categories',
+  'live-chat': 'Live Chat',
   inquiries: 'Quote Inquiries',
   slideshow: 'Slideshow CMS',
   pages: 'CMS Pages',
@@ -168,6 +175,7 @@ function AuthenticatedWorkspace({ user, handleLogout }: AuthenticatedWorkspacePr
   const {
     newInquiriesCount,
     pendingOrdersCount,
+    unreadChatsCount,
     refreshing,
     refreshCoreData,
     setIntent,
@@ -230,6 +238,8 @@ function AuthenticatedWorkspace({ user, handleLogout }: AuthenticatedWorkspacePr
     switch (activeTab) {
       case 'dashboard':
         return <DashboardTab setActiveTab={navigateToTab} />;
+      case 'live-chat':
+        return <LiveChatTab />;
       case 'inquiries':
         return <InquiriesTab setActiveTab={navigateToTab} />;
       case 'orders':
@@ -311,7 +321,19 @@ function AuthenticatedWorkspace({ user, handleLogout }: AuthenticatedWorkspacePr
               </kbd>
             </button>
 
-            {/* Quick alert buttons when new quotes or pending orders exist */}
+            {/* Quick alert buttons when unread chats, new quotes, or pending orders exist */}
+            {unreadChatsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => navigateToTab('live-chat')}
+                title={`${unreadChatsCount} unread live chat conversations`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold transition-colors"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span className="font-mono tabular-nums">{unreadChatsCount}</span>
+              </button>
+            )}
+
             {newInquiriesCount > 0 && (
               <button
                 type="button"

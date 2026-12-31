@@ -1,11 +1,10 @@
 import type { Metadata, Viewport } from 'next';
 import { Outfit, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
-import { MessageCircle } from 'lucide-react';
 import './globals.css';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import AppShellProviders from '@/components/AppShellProviders';
-import { COMPANY_INFO, HERO_IMAGES } from '@/lib/categories-data';
+import { HERO_IMAGES } from '@/lib/categories-data';
 import { buildOrganizationAndSiteJsonLd, getBaseUrl } from '@/lib/seo';
 
 const outfit = Outfit({
@@ -139,20 +138,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             {children}
           </main>
           <Footer />
-          <a
-            href={`${COMPANY_INFO.whatsappHref}?text=${encodeURIComponent(
-              'Hello RayanSports, I would like to inquire about custom sportswear manufacturing.'
-            )}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hidden sm:inline-flex fixed bottom-5 right-5 z-40 items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 rounded-lg shadow-lg transition-transform hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 whitespace-nowrap print:hidden"
-            aria-label={`Chat with RayanSports on WhatsApp (${COMPANY_INFO.whatsappDisplay})`}
-          >
-            <MessageCircle className="w-5 h-5 shrink-0" />
-            <span className="text-xs font-semibold tracking-wide">
-              WhatsApp {COMPANY_INFO.whatsappDisplay}
-            </span>
-          </a>
         </AppShellProviders>
       </body>
     </html>
